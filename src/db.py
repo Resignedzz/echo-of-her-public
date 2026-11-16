@@ -1,0 +1,1210 @@
+"""
+Echo of Her — 数据层（SQLite）
+"""
+import json
+import time
+
+import sqlite3
+
+from .config import DB_PATH
+
+_emotion_map_chars = None
+
+
+def get_db():
+    conn = sqlite3.connect(str(DB_PATH))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_db():
+    conn = get_db()
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS sessions (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL DEFAULT '她',
+            avatar TEXT DEFAULT '',
+            created_at REAL NOT NULL,
+            last_active REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL REFERENCES sessions(id),
+            role TEXT NOT NULL CHECK(role IN ('user','assistant','system')),
+            content TEXT NOT NULL,
+            ts REAL NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES sessions(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_msg_session ON messages(session_id, ts);
+        CREATE TABLE IF NOT EXISTS user_profile (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS memory_facts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            fact TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'general',
+            importance REAL NOT NULL DEFAULT 0.5,
+            ref_count INTEGER NOT NULL DEFAULT 0,
+            last_referenced REAL,
+            source_msg_id INTEGER,
+            ts REAL NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES sessions(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_facts_session ON memory_facts(session_id);
+        CREATE INDEX IF NOT EXISTS idx_facts_category ON memory_facts(session_id, category);
+
+        -- 人格档案表
+        CREATE TABLE IF NOT EXISTS persona_profile (
+            session_id TEXT PRIMARY KEY,
+            speaking_style TEXT DEFAULT '{}',
+            emotional_pattern TEXT DEFAULT '{}',
+            attachment_type TEXT DEFAULT '',
+            decision_pattern TEXT DEFAULT '{}',
+            interpersonal TEXT DEFAULT '{}',
+            tags TEXT DEFAULT '[]',
+            nickname_for_user TEXT DEFAULT '',
+            nickname_self TEXT DEFAULT '',
+            source_raw TEXT DEFAULT '',
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+
+        -- 关系记忆表
+        CREATE TABLE IF NOT EXISTS relationship_memory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL REFERENCES sessions(id),
+            category TEXT NOT NULL DEFAULT 'general',
+            content TEXT NOT NULL,
+            importance REAL NOT NULL DEFAULT 0.5,
+            ref_count INTEGER NOT NULL DEFAULT 0,
+            last_referenced REAL,
+            source_raw TEXT,
+            ts REAL NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES sessions(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_relmem_session ON relationship_memory(session_id);
+        CREATE INDEX IF NOT EXISTS idx_relmem_category ON relationship_memory(session_id, category);
+
+        -- 亲密度表
+        CREATE TABLE IF NOT EXISTS intimacy_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            delta INTEGER NOT NULL DEFAULT 1,
+            reason TEXT DEFAULT '',
+            ts REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_intimacy_session ON intimacy_log(session_id);
+
+        -- Prompt 分层长度基线（人格蒸馏 Step 0：只记录，不改行为）
+        CREATE TABLE IF NOT EXISTS prompt_metrics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sid TEXT NOT NULL DEFAULT '',
+            endpoint TEXT NOT NULL,      -- persona_prompt / chat
+            layers TEXT NOT NULL,        -- JSON: {层名: 字符数}
+            total INTEGER NOT NULL,
+            ts REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_prompt_metrics_ts ON prompt_metrics(ts);
+
+        -- 学习日志（学习系统 P1：全程留痕）
+        CREATE TABLE IF NOT EXISTS learning_journal (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sid TEXT,
+            kind TEXT,               -- distill / consolidate / reflect / proactive
+            scope TEXT,              -- 使用的权限 scope
+            input_range TEXT,        -- JSON：涉及的消息 id 范围
+            output_summary TEXT,
+            items_produced INTEGER,
+            ran_at REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_journal_sid ON learning_journal(sid, kind);
+
+        -- 待确认队列（L2 权限产出暂存；P1 用于偏好产出留痕）
+        CREATE TABLE IF NOT EXISTS review_queue (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sid TEXT,
+            kind TEXT,
+            payload TEXT,            -- JSON
+            status TEXT DEFAULT 'pending',   -- pending / approved / rejected
+            created_at REAL,
+            resolved_at REAL
+        );
+
+        -- 技能技巧（学习系统 P2：SkillReflector 复盘产出）
+        CREATE TABLE IF NOT EXISTS skill_tips (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            skill TEXT NOT NULL,
+            situation TEXT DEFAULT '',
+            tip TEXT NOT NULL,
+            confidence REAL DEFAULT 0.5,
+            evidence_count INTEGER DEFAULT 1,
+            source_execution_id INTEGER,
+            status TEXT DEFAULT 'draft',     -- draft / active / retired
+            created_at REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_tips_skill ON skill_tips(skill, status);
+
+        -- 自主权授权（学习系统 P2：L0 自主 / L1 生效+告知 / L2 请求确认）
+        CREATE TABLE IF NOT EXISTS autonomy_grants (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scope TEXT UNIQUE NOT NULL,
+            level TEXT NOT NULL DEFAULT 'L2',
+            granted_at REAL,
+            expires_at REAL,
+            revocable INTEGER DEFAULT 1
+        );
+
+        -- 知识空白（学习系统 P4：distill 标记的"她答不上来"的话题）
+        CREATE TABLE IF NOT EXISTS knowledge_gaps (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sid TEXT,
+            topic TEXT NOT NULL,
+            question TEXT DEFAULT '',
+            count INTEGER DEFAULT 1,
+            status TEXT DEFAULT 'open',   -- open / pending_review / armed / asked
+            asked_at REAL,
+            last_seen REAL,
+            created_at REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_gaps_sid ON knowledge_gaps(sid, status);
+    """)
+    # memory_facts 增量字段（学习系统 P1；SQLite ALTER 无 IF NOT EXISTS，重复列报错即跳过）
+    for ddl in (
+        "ALTER TABLE memory_facts ADD COLUMN confidence REAL DEFAULT 0.5",
+        "ALTER TABLE memory_facts ADD COLUMN status TEXT DEFAULT 'active'",  # active / merged / faded
+        "ALTER TABLE memory_facts ADD COLUMN supersedes_id INTEGER",
+        "ALTER TABLE memory_facts ADD COLUMN last_decay_at REAL",  # P4：上次遗忘曲线衰减时间（幂等）
+    ):
+        try:
+            conn.execute(ddl)
+        except sqlite3.OperationalError:
+            pass  # 列已存在
+    conn.commit()
+    _seed_default_grants(conn)
+    conn.close()
+
+
+# 默认授权包（学习系统 P2）：低风险 L1，高风险 L2，未授权一律 L2
+DEFAULT_GRANTS = {
+    "memory.write": "L1",       # 写入/更新记忆
+    "preference.adjust": "L1",  # 调整偏好滑块
+    "skill.tips": "L1",         # 沉淀技能技巧
+    "persona.shift": "L2",      # 修改人格档案
+    "memory.delete": "L2",      # 删除记忆
+    "proactive.ask": "L2",      # 发现知识空白后主动向用户提问（P4）
+    "learning.autonomous": "L1", # 自主学习（后台主动查询知识并记进知识库，P5）
+    "action.create": "L2",      # 自主生成新动作并写入动作库（需用户确认）
+}
+
+
+def _seed_default_grants(conn):
+    """首次启动写入默认授权包（已存在的 scope 不覆盖）"""
+    now = time.time()
+    for scope, level in DEFAULT_GRANTS.items():
+        conn.execute(
+            "INSERT OR IGNORE INTO autonomy_grants (scope, level, granted_at) VALUES (?,?,?)",
+            (scope, level, now),
+        )
+    conn.commit()
+
+
+# ─── Session ──────────────────────────────────────────
+
+def session_get_or_create(session_id, name="她", avatar=""):
+    conn = get_db()
+    now = time.time()
+    row = conn.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
+    if row:
+        conn.execute(
+            "UPDATE sessions SET last_active=?, name=?, avatar=? WHERE id=?",
+            (now, name or row["name"], avatar or row["avatar"], session_id),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO sessions (id, name, avatar, created_at, last_active) VALUES (?,?,?,?,?)",
+            (session_id, name, avatar, now, now),
+        )
+    conn.commit()
+    row = conn.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
+    result = dict(row)
+    conn.close()
+    return result
+
+
+# ─── Messages ─────────────────────────────────────────
+
+def messages_save(session_id, role, content):
+    content = (content or "").strip()
+    if not content or content in ("[]", "{}", "[ ]", "{ }"):
+        return
+    conn = get_db()
+    now = time.time()
+    # 确保 session 存在（外键约束）
+    conn.execute(
+        "INSERT OR IGNORE INTO sessions (id, name, created_at, last_active) VALUES (?, '她', ?, ?)",
+        (session_id, now, now),
+    )
+    # 去重：5 秒内同 session 同 role 同内容视为重复，不存
+    dup = conn.execute(
+        "SELECT id FROM messages WHERE session_id=? AND role=? AND content=? AND ts>? ORDER BY ts DESC LIMIT 1",
+        (session_id, role, content, now - 5),
+    ).fetchone()
+    if dup:
+        conn.close()
+        return
+    conn.execute(
+        "INSERT INTO messages (session_id, role, content, ts) VALUES (?,?,?,?)",
+        (session_id, role, content, now),
+    )
+    conn.commit()
+    conn.close()
+
+
+def messages_save_batch(session_id, messages):
+    conn = get_db()
+    for m in messages:
+        conn.execute(
+            "INSERT INTO messages (session_id, role, content, ts) VALUES (?,?,?,?)",
+            (session_id, m["role"], m["content"], time.time()),
+        )
+    conn.commit()
+    conn.close()
+
+
+def messages_load_recent(session_id, limit=20):
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT role, content FROM messages WHERE session_id=? ORDER BY ts DESC LIMIT ?",
+        (session_id, limit),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in reversed(rows)]
+
+
+def messages_load_history(session_id, since=0, limit=100):
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT id, role, content, ts FROM messages WHERE session_id=? AND ts>? ORDER BY ts ASC LIMIT ?",
+        (session_id, since, limit),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def messages_since_id(session_id, after_id=0, limit=100):
+    """按消息 id 增量加载（学习系统 Distiller 用）"""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT id, role, content, ts FROM messages WHERE session_id=? AND id>? ORDER BY id ASC LIMIT ?",
+        (session_id, after_id, limit),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+# ─── 滚动摘要 ──────────────────────────────────────────
+
+_summary_ready = False
+
+
+def _ensure_summary(conn):
+    global _summary_ready
+    if _summary_ready:
+        return
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS session_summary (
+            session_id TEXT PRIMARY KEY,
+            summary TEXT NOT NULL DEFAULT '',
+            covered_msg_id INTEGER NOT NULL DEFAULT 0,
+            updated_at REAL NOT NULL
+        )
+    """)
+    conn.commit()
+    _summary_ready = True
+
+
+def summary_get(session_id):
+    """返回 (摘要, 已覆盖到的消息 id)。"""
+    conn = get_db()
+    try:
+        _ensure_summary(conn)
+        row = conn.execute(
+            "SELECT summary, covered_msg_id FROM session_summary WHERE session_id=?",
+            (session_id,),
+        ).fetchone()
+        return (row["summary"], row["covered_msg_id"]) if row else ("", 0)
+    finally:
+        conn.close()
+
+
+def summary_set(session_id, summary, covered_msg_id):
+    conn = get_db()
+    try:
+        _ensure_summary(conn)
+        conn.execute(
+            "INSERT INTO session_summary (session_id, summary, covered_msg_id, updated_at) VALUES (?,?,?,?) "
+            "ON CONFLICT(session_id) DO UPDATE SET summary=excluded.summary, "
+            "covered_msg_id=excluded.covered_msg_id, updated_at=excluded.updated_at",
+            (session_id, summary, covered_msg_id, time.time()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def messages_pending_summary(session_id, covered_id=0, keep_recent=10, max_batch=60):
+    """已摘要位置之后、最近 keep_recent 条之前的对话（用于滚动摘要）。"""
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT id, role, content FROM messages "
+            "WHERE session_id=? AND id>? AND role IN ('user','assistant') ORDER BY id ASC LIMIT ?",
+            (session_id, covered_id, keep_recent + max_batch),
+        ).fetchall()
+    finally:
+        conn.close()
+    rows = [dict(r) for r in rows]
+    return rows[:-keep_recent] if len(rows) > keep_recent else []
+
+
+# ─── User Profile ─────────────────────────────────────
+
+def profile_get(key, default=None):
+    conn = get_db()
+    row = conn.execute("SELECT value FROM user_profile WHERE key=?", (key,)).fetchone()
+    conn.close()
+    return row["value"] if row else default
+
+
+def profile_set(key, value):
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO user_profile (key, value, updated_at) VALUES (?,?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+        (key, value, time.time()),
+    )
+    conn.commit()
+    conn.close()
+
+
+def profile_get_all():
+    conn = get_db()
+    rows = conn.execute("SELECT key, value FROM user_profile ORDER BY updated_at DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+# ─── Memory Facts ─────────────────────────────────────
+
+def _similarity(a, b):
+    if not a or not b:
+        return 0.0
+    a2 = set(a[i:i+2] for i in range(len(a) - 1))
+    b2 = set(b[i:i+2] for i in range(len(b) - 1))
+    intersection = a2 & b2
+    union = a2 | b2
+    return len(intersection) / len(union) if union else 0.0
+
+
+def facts_save(session_id, fact, category="general", importance=0.5, source_msg_id=None):
+    conn = get_db()
+    try:
+        # 确保 session 存在（外键约束，approve 落地时 sid 可能无会话）
+        conn.execute(
+            "INSERT OR IGNORE INTO sessions (id, name, created_at, last_active) VALUES (?, '她', ?, ?)",
+            (session_id, time.time(), time.time()),
+        )
+        existing = conn.execute(
+            "SELECT id, fact FROM memory_facts WHERE session_id=?", (session_id,)
+        ).fetchall()
+        for row in existing:
+            if _similarity(fact, row["fact"]) > 0.7:
+                new_text = fact if len(fact) > len(row["fact"]) else row["fact"]
+                existing_importance = conn.execute(
+                    "SELECT importance FROM memory_facts WHERE id=?", (row["id"],)
+                ).fetchone()["importance"]
+                new_importance = min(1.0, existing_importance + 0.1)
+                conn.execute(
+                    "UPDATE memory_facts SET fact=?, importance=?, "
+                    "ref_count=ref_count+1, last_referenced=? WHERE id=?",
+                    (new_text, new_importance, time.time(), row["id"]),
+                )
+                conn.commit()
+                return
+        conn.execute(
+            "INSERT INTO memory_facts (session_id, fact, category, importance, ref_count, last_referenced, source_msg_id, ts) "
+            "VALUES (?,?,?,?,1,?,?,?)",
+            (session_id, fact, category, importance, time.time(), source_msg_id, time.time()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def facts_save_batch(session_id, facts_data):
+    for item in facts_data:
+        facts_save(
+            session_id,
+            item.get("fact", ""),
+            item.get("category", "general"),
+            item.get("importance", 0.5),
+        )
+
+
+def facts_load(session_id, limit=50):
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT id, fact, category, importance, ref_count, last_referenced, ts
+        FROM memory_facts
+        WHERE session_id=? AND COALESCE(status,'active')='active'
+        ORDER BY
+            importance * (1.0 + ref_count * 0.1) *
+            1.0 / (1.0 + (strftime('%s','now') - ts) / 86400.0)
+        DESC LIMIT ?
+    """, (session_id, limit)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def facts_search(session_id, query, limit=5):
+    conn = get_db()
+    keywords = [w for w in query if len(w) >= 2]
+    if not keywords:
+        return []
+    conditions = " OR ".join(["fact LIKE ?" for _ in keywords])
+    params = [f"%{kw}%" for kw in keywords] + [session_id, limit]
+    rows = conn.execute(f"""
+        SELECT id, fact, category, importance, ref_count
+        FROM memory_facts
+        WHERE session_id=? AND ({conditions})
+        ORDER BY importance * (1.0 + ref_count * 0.1) DESC
+        LIMIT ?
+    """, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def facts_touch(session_id, fact_ids):
+    if not fact_ids:
+        return
+    conn = get_db()
+    conn.execute(
+        f"UPDATE memory_facts SET ref_count=ref_count+1, last_referenced=? "
+        f"WHERE session_id=? AND id IN ({','.join('?'*len(fact_ids))})",
+        [time.time(), session_id] + fact_ids,
+    )
+    conn.commit()
+    conn.close()
+
+
+def facts_delete(session_id, fact_id):
+    conn = get_db()
+    conn.execute("DELETE FROM memory_facts WHERE session_id=? AND id=?", (session_id, fact_id))
+    conn.commit()
+    conn.close()
+
+
+def facts_stats(session_id):
+    conn = get_db()
+    total = conn.execute(
+        "SELECT COUNT(*) as c FROM memory_facts WHERE session_id=?", (session_id,)
+    ).fetchone()["c"]
+    cats = conn.execute("""
+        SELECT category, COUNT(*) as cnt, AVG(importance) as avg_imp
+        FROM memory_facts WHERE session_id=? GROUP BY category
+    """, (session_id,)).fetchall()
+    conn.close()
+    return {"total": total, "categories": [dict(r) for r in cats]}
+
+
+# ─── Persona Profile ──────────────────────────────────
+
+def persona_get(session_id: str) -> dict | None:
+    """获取人格档案"""
+    conn = get_db()
+    row = conn.execute("SELECT * FROM persona_profile WHERE session_id=?", (session_id,)).fetchone()
+    conn.close()
+    if not row:
+        return None
+    result = dict(row)
+    # 解析 JSON 字段
+    for key in ("speaking_style", "emotional_pattern", "decision_pattern", "interpersonal", "tags"):
+        try:
+            result[key] = json.loads(result[key])
+        except (json.JSONDecodeError, TypeError):
+            result[key] = [] if key == "tags" else {}
+    return result
+
+
+def persona_upsert(session_id: str, data: dict) -> dict:
+    """创建或更新人格档案（version 自增）"""
+    conn = get_db()
+    now = time.time()
+    existing = conn.execute(
+        "SELECT version FROM persona_profile WHERE session_id=?", (session_id,)
+    ).fetchone()
+
+    # 序列化 JSON 字段
+    speaking_style = json.dumps(data.get("speaking_style", {}), ensure_ascii=False)
+    emotional_pattern = json.dumps(data.get("emotional_pattern", {}), ensure_ascii=False)
+    decision_pattern = json.dumps(data.get("decision_pattern", {}), ensure_ascii=False)
+    interpersonal = json.dumps(data.get("interpersonal", {}), ensure_ascii=False)
+    tags = json.dumps(data.get("tags", []), ensure_ascii=False)
+
+    if existing:
+        new_version = existing["version"] + 1
+        conn.execute(
+            """UPDATE persona_profile SET
+                speaking_style=?, emotional_pattern=?, attachment_type=?,
+                decision_pattern=?, interpersonal=?, tags=?,
+                nickname_for_user=?, nickname_self=?,
+                source_raw=?, version=?, updated_at=?
+            WHERE session_id=?""",
+            (speaking_style, emotional_pattern, data.get("attachment_type", ""),
+             decision_pattern, interpersonal, tags,
+             data.get("nickname_for_user", ""), data.get("nickname_self", ""),
+             data.get("source_raw", ""), new_version, now, session_id),
+        )
+    else:
+        new_version = 1
+        conn.execute(
+            """INSERT INTO persona_profile
+                (session_id, speaking_style, emotional_pattern, attachment_type,
+                 decision_pattern, interpersonal, tags, nickname_for_user, nickname_self,
+                 source_raw, version, created_at, updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (session_id, speaking_style, emotional_pattern, data.get("attachment_type", ""),
+             decision_pattern, interpersonal, tags,
+             data.get("nickname_for_user", ""), data.get("nickname_self", ""),
+             data.get("source_raw", ""), new_version, now, now),
+        )
+    conn.commit()
+    result = persona_get(session_id)
+    conn.close()
+    return result
+
+
+def persona_delete(session_id: str):
+    conn = get_db()
+    conn.execute("DELETE FROM persona_profile WHERE session_id=?", (session_id,))
+    conn.commit()
+    conn.close()
+
+
+# ─── Relationship Memory ──────────────────────────────
+
+_REL_CATEGORIES = (
+    "timeline",    # 关系时间线
+    "daily",       # 日常模式
+    "shared",      # 共同经历
+    "inside_jokes", # 只有两个人懂的梗
+    "diet",        # 饮食偏好
+    "hobby",       # 兴趣爱好
+    "conflict",    # 争吵模式
+    "sweet",       # 甜蜜时刻
+    "breakup",     # 分手相关
+)
+
+
+def relmem_save(session_id: str, category: str, content: str,
+               importance: float = 0.5, source_raw: str = None):
+    """保存一条关系记忆"""
+    if category not in _REL_CATEGORIES:
+        category = "shared"  # 兜底
+    conn = get_db()
+    now = time.time()
+    conn.execute(
+        """INSERT INTO relationship_memory
+            (session_id, category, content, importance, ref_count, last_referenced, source_raw, ts)
+        VALUES (?,?,?,?,1,?,?,?)""",
+        (session_id, category, content, importance, now, source_raw, now),
+    )
+    conn.commit()
+    conn.close()
+
+
+def relmem_save_batch(session_id: str, items: list[dict]):
+    """批量保存关系记忆"""
+    conn = get_db()
+    now = time.time()
+    for item in items:
+        cat = item.get("category", "shared")
+        if cat not in _REL_CATEGORIES:
+            cat = "shared"
+        conn.execute(
+            """INSERT INTO relationship_memory
+                (session_id, category, content, importance, ref_count, last_referenced, source_raw, ts)
+            VALUES (?,?,?,?,1,?,?,?)""",
+            (session_id, cat, item.get("content", ""),
+             item.get("importance", 0.5), now, item.get("source_raw"), now),
+        )
+    conn.commit()
+    conn.close()
+
+
+def relmem_load(session_id: str, category: str = None, limit: int = 50) -> list[dict]:
+    """加载关系记忆"""
+    conn = get_db()
+    if category:
+        rows = conn.execute(
+            """SELECT id, category, content, importance, ref_count, ts
+            FROM relationship_memory
+            WHERE session_id=? AND category=?
+            ORDER BY importance * (1.0 + ref_count * 0.1) DESC
+            LIMIT ?""",
+            (session_id, category, limit),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """SELECT id, category, content, importance, ref_count, ts
+            FROM relationship_memory
+            WHERE session_id=?
+            ORDER BY category, importance DESC
+            LIMIT ?""",
+            (session_id, limit),
+        ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def relmem_search(session_id: str, query: str, limit: int = 10) -> list[dict]:
+    """搜索关系记忆"""
+    conn = get_db()
+    rows = conn.execute(
+        """SELECT id, category, content, importance
+        FROM relationship_memory
+        WHERE session_id=? AND content LIKE ?
+        ORDER BY importance DESC LIMIT ?""",
+        (session_id, f"%{query}%", limit),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def relmem_stats(session_id: str) -> dict:
+    """关系记忆统计"""
+    conn = get_db()
+    total = conn.execute(
+        "SELECT COUNT(*) as c FROM relationship_memory WHERE session_id=?", (session_id,)
+    ).fetchone()["c"]
+    cats = conn.execute(
+        "SELECT category, COUNT(*) as cnt FROM relationship_memory WHERE session_id=? GROUP BY category",
+        (session_id,),
+    ).fetchall()
+    conn.close()
+    return {"total": total, "categories": [dict(r) for r in cats]}
+
+
+def intimacy_get(session_id: str) -> int:
+    """获取亲密度总分"""
+    conn = get_db()
+    row = conn.execute(
+        "SELECT COALESCE(SUM(delta), 0) as total FROM intimacy_log WHERE session_id=?", (session_id,)
+    ).fetchone()
+    conn.close()
+    return int(row["total"])
+
+
+def intimacy_add(session_id: str, delta: int, reason: str = "") -> int:
+    """增加亲密度并返回新总分"""
+    import time
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO intimacy_log (session_id, delta, reason, ts) VALUES (?, ?, ?, ?)",
+        (session_id, delta, reason, time.time())
+    )
+    conn.commit()
+    total = conn.execute(
+        "SELECT COALESCE(SUM(delta), 0) as total FROM intimacy_log WHERE session_id=?", (session_id,)
+    ).fetchone()["total"]
+    conn.close()
+    return int(total)
+
+
+# ─── Stats ────────────────────────────────────────────
+
+def stats_get(session_id):
+    conn = get_db()
+    total = conn.execute(
+        "SELECT COUNT(*) as c FROM messages WHERE session_id=?", (session_id,)
+    ).fetchone()["c"]
+    first = conn.execute(
+        "SELECT ts FROM messages WHERE session_id=? ORDER BY ts ASC LIMIT 1", (session_id,)
+    ).fetchone()
+    last = conn.execute(
+        "SELECT ts FROM messages WHERE session_id=? ORDER BY ts DESC LIMIT 1", (session_id,)
+    ).fetchone()
+    conn.close()
+    return {
+        "total_messages": total,
+        "first_message": first["ts"] if first else None,
+        "last_message": last["ts"] if last else None,
+    }
+
+
+# ─── Prompt Metrics（人格蒸馏 Step 0 基线） ────────────
+
+def prompt_metrics_save(session_id: str, endpoint: str, layers: dict, total: int):
+    """记录一次 prompt 各层字符数。纯观测，失败静默，绝不影响主流程。"""
+    try:
+        import json as _json
+        conn = get_db()
+        conn.execute(
+            "INSERT INTO prompt_metrics (sid, endpoint, layers, total, ts) VALUES (?,?,?,?,?)",
+            (session_id, endpoint, _json.dumps(layers, ensure_ascii=False), total, time.time()),
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def prompt_metrics_stats(days: int = 7):
+    """按 endpoint+层 聚合最近 N 天的长度统计（avg/max/count/样本总长大趋势）。"""
+    import json as _json
+    conn = get_db()
+    since = time.time() - days * 86400
+    rows = conn.execute(
+        "SELECT endpoint, layers, total, ts FROM prompt_metrics WHERE ts > ? ORDER BY ts",
+        (since,),
+    ).fetchall()
+    conn.close()
+    by_layer = {}
+    totals = []
+    for r in rows:
+        totals.append(r["total"])
+        try:
+            layers = _json.loads(r["layers"])
+        except Exception:
+            continue
+        for k, v in layers.items():
+            key = f'{r["endpoint"]}.{k}'
+            by_layer.setdefault(key, []).append(v)
+    def _agg(xs):
+        return {"n": len(xs), "avg": round(sum(xs) / len(xs)), "max": max(xs)} if xs else None
+    return {
+        "days": days,
+        "samples": len(totals),
+        "total_avg": round(sum(totals) / len(totals)) if totals else 0,
+        "total_max": max(totals) if totals else 0,
+        "layers": {k: _agg(v) for k, v in sorted(by_layer.items())},
+    }
+
+
+# ─── Learning（学习系统 P1） ───────────────────────────
+
+def learning_journal_save(sid, kind, scope, input_range, output_summary, items_produced):
+    """写一条学习留痕，返回 journal id"""
+    conn = get_db()
+    cur = conn.execute(
+        "INSERT INTO learning_journal (sid, kind, scope, input_range, output_summary, items_produced, ran_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (sid, kind, scope, input_range, output_summary, items_produced, time.time()),
+    )
+    conn.commit()
+    jid = cur.lastrowid
+    conn.close()
+    return jid
+
+
+def learning_journal_last(sid, kind):
+    """某 session 某类学习的最近一条记录（Distiller 取增量水位用）"""
+    conn = get_db()
+    row = conn.execute(
+        "SELECT * FROM learning_journal WHERE sid=? AND kind=? ORDER BY id DESC LIMIT 1",
+        (sid, kind),
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def learning_journal_list(sid=None, limit=50):
+    conn = get_db()
+    if sid:
+        rows = conn.execute(
+            "SELECT * FROM learning_journal WHERE sid=? ORDER BY id DESC LIMIT ?",
+            (sid, limit),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM learning_journal ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def review_queue_add(sid, kind, payload):
+    """暂存一条待确认产出（payload 为可 JSON 序列化对象），返回 id"""
+    conn = get_db()
+    cur = conn.execute(
+        "INSERT INTO review_queue (sid, kind, payload, status, created_at) VALUES (?,?,?,'pending',?)",
+        (sid, kind, json.dumps(payload, ensure_ascii=False), time.time()),
+    )
+    conn.commit()
+    rid = cur.lastrowid
+    conn.close()
+    return rid
+
+
+def review_queue_list(status=None, limit=50):
+    conn = get_db()
+    if status:
+        rows = conn.execute(
+            "SELECT * FROM review_queue WHERE status=? ORDER BY id DESC LIMIT ?",
+            (status, limit),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM review_queue ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def facts_list_active(session_id, limit=500):
+    """全部 active 记忆（Consolidator 去重用）"""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT id, fact, importance, ref_count FROM memory_facts "
+        "WHERE session_id=? AND COALESCE(status,'active')='active' ORDER BY id LIMIT ?",
+        (session_id, limit),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def facts_mark_merged(session_id, keep_id, drop_id, new_fact, new_importance):
+    """合并两条记忆：keep 更新文本/重要度，drop 置 merged 并挂 supersedes 链（可撤销）"""
+    conn = get_db()
+    now = time.time()
+    conn.execute(
+        "UPDATE memory_facts SET fact=?, importance=?, ref_count=ref_count+1, last_referenced=? "
+        "WHERE id=? AND session_id=?",
+        (new_fact, new_importance, now, keep_id, session_id),
+    )
+    conn.execute(
+        "UPDATE memory_facts SET status='merged', supersedes_id=? WHERE id=? AND session_id=?",
+        (keep_id, drop_id, session_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def facts_sessions():
+    """有记忆的所有 session id（Consolidator 遍历用）"""
+    conn = get_db()
+    rows = conn.execute("SELECT DISTINCT session_id FROM memory_facts").fetchall()
+    conn.close()
+    return [r["session_id"] for r in rows]
+
+
+# ─── Skill Tips（学习系统 P2） ─────────────────────────
+
+def skill_tips_save(skill, situation, tip, confidence=0.5, source_execution_id=None,
+                    status="draft"):
+    """保存一条技能技巧，返回 id。同技能同tip（相似度≥0.8）则叠加 evidence_count。"""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT id, tip, evidence_count, confidence FROM skill_tips "
+        "WHERE skill=? AND status!='retired'", (skill,)
+    ).fetchall()
+    for row in rows:
+        if _similarity(tip, row["tip"]) >= 0.8:
+            new_conf = min(1.0, (row["confidence"] or 0.5) + 0.1)
+            conn.execute(
+                "UPDATE skill_tips SET evidence_count=evidence_count+1, confidence=? WHERE id=?",
+                (new_conf, row["id"]),
+            )
+            conn.commit()
+            tid = row["id"]
+            conn.close()
+            return tid
+    cur = conn.execute(
+        "INSERT INTO skill_tips (skill, situation, tip, confidence, source_execution_id, status, created_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (skill, situation, tip, confidence, source_execution_id, status, time.time()),
+    )
+    conn.commit()
+    tid = cur.lastrowid
+    conn.close()
+    return tid
+
+
+def skill_tips_load_active(skill, limit=5):
+    """某技能生效中的技巧（注入 prompt 用），按置信度×证据数排序"""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT id, situation, tip, confidence, evidence_count FROM skill_tips "
+        "WHERE skill=? AND status='active' "
+        "ORDER BY confidence * (1.0 + evidence_count * 0.2) DESC LIMIT ?",
+        (skill, limit),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def skill_tips_list(skill=None, status=None, limit=100):
+    conn = get_db()
+    sql = "SELECT * FROM skill_tips"
+    conds, params = [], []
+    if skill:
+        conds.append("skill=?")
+        params.append(skill)
+    if status:
+        conds.append("status=?")
+        params.append(status)
+    if conds:
+        sql += " WHERE " + " AND ".join(conds)
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(limit)
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def skill_tips_set_status(tip_id, status):
+    """draft/active/retired 状态流转"""
+    conn = get_db()
+    conn.execute("UPDATE skill_tips SET status=? WHERE id=?", (status, tip_id))
+    conn.commit()
+    conn.close()
+
+
+def skill_tips_get(tip_id):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM skill_tips WHERE id=?", (tip_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+# ─── Autonomy Grants（学习系统 P2） ────────────────────
+
+def grants_get(scope):
+    """取某 scope 的授权级别；未授权或已过期一律视为 L2"""
+    conn = get_db()
+    row = conn.execute(
+        "SELECT * FROM autonomy_grants WHERE scope=?", (scope,)
+    ).fetchone()
+    conn.close()
+    if not row:
+        return "L2"
+    if row["expires_at"] and row["expires_at"] < time.time():
+        return "L2"
+    return row["level"]
+
+
+def grants_list():
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM autonomy_grants ORDER BY scope").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def grants_upsert(scope, level, expires_at=None):
+    """设置某 scope 的授权级别（L0/L1/L2），返回该行"""
+    if level not in ("L0", "L1", "L2"):
+        raise ValueError(f"非法授权级别: {level}")
+    conn = get_db()
+    now = time.time()
+    conn.execute(
+        "INSERT INTO autonomy_grants (scope, level, granted_at, expires_at) VALUES (?,?,?,?) "
+        "ON CONFLICT(scope) DO UPDATE SET level=excluded.level, "
+        "granted_at=excluded.granted_at, expires_at=excluded.expires_at",
+        (scope, level, now, expires_at),
+    )
+    conn.commit()
+    row = conn.execute("SELECT * FROM autonomy_grants WHERE scope=?", (scope,)).fetchone()
+    conn.close()
+    return dict(row)
+
+
+# ─── Review Queue 补充（学习系统 P2） ──────────────────
+
+def review_queue_get(rid):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM review_queue WHERE id=?", (rid,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def review_queue_resolve(rid, status):
+    """approve/reject 后更新状态；返回更新后的行（payload 已解析为 dict）"""
+    if status not in ("approved", "rejected"):
+        raise ValueError(f"非法状态: {status}")
+    conn = get_db()
+    conn.execute(
+        "UPDATE review_queue SET status=?, resolved_at=? WHERE id=?",
+        (status, time.time(), rid),
+    )
+    conn.commit()
+    row = conn.execute("SELECT * FROM review_queue WHERE id=?", (rid,)).fetchone()
+    conn.close()
+    if not row:
+        return None
+    result = dict(row)
+    try:
+        result["payload"] = json.loads(result["payload"])
+    except (json.JSONDecodeError, TypeError):
+        pass
+    return result
+
+
+# ─── 知识空白（学习系统 P4） ─────────────────────────
+
+# 匹配同类话题时忽略的虚词/泛化二元组（避免"用户想了解的X"被判成同一话题）
+_GAP_STOP_CHARS = set("的了是我你他她它在就都也很吗呢吧啊这那个么")
+_GAP_STOP_BIGRAMS = {
+    "用户", "想了", "了解", "知道", "不懂", "这个", "那个", "什么",
+    "怎么", "可以", "就是", "一个", "喜欢", "想要", "关于", "她",
+}
+
+
+def _gap_topic_match(a, b):
+    """判断两个知识空白话题是否为同一件事。
+    先走字面相似度；不达标时退回"有意义的共享二元组≥2"（容忍换说法）。"""
+    if _similarity(a, b) >= 0.6:
+        return True
+
+    def _meaningful(s):
+        bgs = {s[i:i + 2] for i in range(len(s) - 1)}
+        return {
+            g for g in bgs
+            if g not in _GAP_STOP_BIGRAMS
+            and not any(c in _GAP_STOP_CHARS for c in g)
+        }
+
+    return len(_meaningful(a) & _meaningful(b)) >= 2
+
+
+def knowledge_gaps_add(sid, topic, question="", occurrences=1):
+    """记录一个知识空白话题；同类话题已存在则按 occurrences 累加计数。返回该 gap 行。"""
+    occurrences = max(1, int(occurrences or 1))
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT id, topic FROM knowledge_gaps "
+            "WHERE sid=? AND status IN ('open','pending_review','armed')",
+            (sid,),
+        ).fetchall()
+        for r in rows:
+            if _gap_topic_match(r["topic"], topic):
+                conn.execute(
+                    "UPDATE knowledge_gaps SET count=count+?, last_seen=? WHERE id=?",
+                    (occurrences, time.time(), r["id"]),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM knowledge_gaps WHERE id=?", (r["id"],)).fetchone()
+                return dict(row)
+        cur = conn.execute(
+            "INSERT INTO knowledge_gaps (sid, topic, question, count, status, last_seen, created_at) "
+            "VALUES (?,?,?,?, 'open', ?,?)",
+            (sid, topic, question, occurrences, time.time(), time.time()),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM knowledge_gaps WHERE id=?", (cur.lastrowid,)).fetchone()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+def knowledge_gaps_set_status(gap_id, status, question=None):
+    conn = get_db()
+    try:
+        if question is not None:
+            conn.execute(
+                "UPDATE knowledge_gaps SET status=?, question=? WHERE id=?",
+                (status, question, gap_id),
+            )
+        else:
+            conn.execute("UPDATE knowledge_gaps SET status=? WHERE id=?", (status, gap_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def knowledge_gaps_pop_armed(sid, cooldown_hours=6):
+    """取一个已 armed 的提问，标记为 asked。冷却期内（刚问过）返回 None。"""
+    conn = get_db()
+    try:
+        cutoff = time.time() - cooldown_hours * 3600
+        recent = conn.execute(
+            "SELECT COUNT(*) AS c FROM knowledge_gaps WHERE sid=? AND status='asked' AND asked_at>?",
+            (sid, cutoff),
+        ).fetchone()["c"]
+        if recent:
+            return None
+        row = conn.execute(
+            "SELECT * FROM knowledge_gaps WHERE sid=? AND status='armed' ORDER BY count DESC, id LIMIT 1",
+            (sid,),
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute(
+            "UPDATE knowledge_gaps SET status='asked', asked_at=? WHERE id=?",
+            (time.time(), row["id"]),
+        )
+        conn.commit()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+def knowledge_gaps_list(sid=None, status=None, limit=50):
+    conds, params = [], []
+    if sid:
+        conds.append("sid=?"); params.append(sid)
+    if status:
+        conds.append("status=?"); params.append(status)
+    where = ("WHERE " + " AND ".join(conds)) if conds else ""
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            f"SELECT * FROM knowledge_gaps {where} ORDER BY id DESC LIMIT ?",
+            params + [limit],
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+# ─── 遗忘曲线（学习系统 P4） ─────────────────────────
+
+def facts_apply_decay(decay_base=0.9, period_days=30.0, fade_threshold=0.25, min_age_days=1.0):
+    """遗忘曲线：importance *= 0.9^(距上次衰减的天数/30)；低于阈值进 faded（不删除，仅不再注入）。
+    幂等：以 last_decay_at 记录上次衰减时间，重复运行不会重复扣减同一时间段。"""
+    now = time.time()
+    stats = {"decayed": 0, "faded": 0}
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT id, importance, last_referenced, COALESCE(last_decay_at, 0) AS last_decay_at "
+            "FROM memory_facts WHERE COALESCE(status,'active')='active'"
+        ).fetchall()
+        for r in rows:
+            base = r["last_decay_at"] or r["last_referenced"] or now
+            days = (now - base) / 86400.0
+            if days < min_age_days:
+                continue
+            new_imp = r["importance"] * (decay_base ** (days / period_days))
+            if new_imp < fade_threshold:
+                conn.execute(
+                    "UPDATE memory_facts SET importance=?, status='faded', last_decay_at=? WHERE id=?",
+                    (round(new_imp, 4), now, r["id"]),
+                )
+                stats["faded"] += 1
+            else:
+                conn.execute(
+                    "UPDATE memory_facts SET importance=?, last_decay_at=? WHERE id=?",
+                    (round(new_imp, 4), now, r["id"]),
+                )
+                stats["decayed"] += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return stats

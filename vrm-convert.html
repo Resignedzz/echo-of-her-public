@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>VRM → GLB 转换器</title>
+<style>
+  body { margin: 0; font-family: sans-serif; background: #1a1a2e; color: #eee; }
+  #info { position: absolute; top: 10px; left: 10px; z-index: 10; 
+    background: rgba(0,0,0,0.75); padding: 15px; border-radius: 8px; max-width: 450px; max-height: 85vh; overflow-y: auto; }
+  #info h2 { margin: 0 0 10px 0; font-size: 16px; color: #ffd700; }
+  #info p { margin: 4px 0; font-size: 13px; line-height: 1.5; }
+  .btn { display: inline-block; padding: 8px 14px; margin: 4px 4px 4px 0; 
+    background: #4a6fa5; color: white; border: none; border-radius: 4px; 
+    cursor: pointer; font-size: 12px; }
+  .btn:hover { background: #5a8fd5; }
+  .btn:disabled { background: #555; cursor: not-allowed; }
+  #modelInfo { font-size: 12px; color: #ccc; margin-top: 8px; 
+    border-top: 1px solid #444; padding-top: 8px; }
+  #status { color: #4f4; }
+  .section-title { color: #ffd700; font-weight: bold; margin-top: 10px; font-size: 13px; }
+  .expr-list { font-size: 11px; max-height: 120px; overflow-y: auto; 
+    background: rgba(255,255,255,0.05); padding: 6px; border-radius: 4px; }
+  .expr-item { padding: 2px 0; }
+  .expr-tag { display: inline-block; padding: 1px 5px; border-radius: 3px; 
+    font-size: 10px; margin-left: 5px; background: #4a6fa5; }
+</style>
+</head>
+<body>
+<div id="info">
+  <h2>VRM 模型检查 & 转换工具</h2>
+  <p id="status">加载中...</p>
+  <p>
+    <button class="btn" id="downloadBtn" disabled>下载 GLB</button>
+    <button class="btn" id="downloadMapBtn" disabled>下载表情映射</button>
+  </p>
+  <p>
+    <button class="btn" id="testBlinkBtn" disabled>测试眨眼</button>
+    <button class="btn" id="testSmileBtn" disabled>测试微笑</button>
+    <button class="btn" id="testAaBtn" disabled>测试张嘴</button>
+  </p>
+  <div id="modelInfo"></div>
+</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+    "three-vrm": "/web/lib/three-vrm/three-vrm.module.js"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { VRMLoaderPlugin, VRMUtils } from 'three-vrm';
+
+// Scene
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2a2a3e);
+
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+camera.position.set(0, 1.5, 2.5);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1, 0);
+
+// Lights
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+dirLight.position.set(1, 2, 1);
+scene.add(dirLight);
+
+let currentVRM = null;
+let expressionMap = {}; // name -> { preset, index }
+
+const statusEl = document.getElementById('status');
+const infoEl = document.getElementById('modelInfo');
+const downloadBtn = document.getElementById('downloadBtn');
+const downloadMapBtn = document.getElementById('downloadMapBtn');
+const testBlinkBtn = document.getElementById('testBlinkBtn');
+const testSmileBtn = document.getElementById('testSmileBtn');
+const testAaBtn = document.getElementById('testAaBtn');
+
+statusEl.textContent = '正在加载 VRM...';
+
+const loader = new GLTFLoader();
+loader.register((parser) => new VRMLoaderPlugin(parser));
+
+loader.load(
+  '/models/custom-girl.vrm',
+  async (gltf) => {
+    const vrm = gltf.userData.vrm;
+    currentVRM = vrm;
+    window._vrm = vrm; // expose for debugging
+    
+    // Normalize
+    VRMUtils.rotateVRM0(vrm); // handle VRM 0.x rotation
+    
+    const box = new THREE.Box3().setFromObject(vrm.scene);
+    const height = box.max.y - box.min.y;
+    const targetHeight = 1.7;
+    const scale = targetHeight / height;
+    vrm.scene.scale.setScalar(scale);
+    vrm.scene.position.y = -box.min.y * scale;
+    
+    scene.add(vrm.scene);
+    
+    // Collect info
+    let meshCount = 0, boneCount = 0, totalVerts = 0, totalTris = 0;
+    let morphMeshCount = 0;
+    
+    vrm.scene.traverse((n) => {
+      if (n.isMesh) {
+        meshCount++;
+        const verts = n.geometry.attributes.position?.count || 0;
+        const tris = n.geometry.index ? n.geometry.index.count / 3 : verts / 3;
+        totalVerts += verts;
+        totalTris += tris;
+        if (n.morphTargetInfluences) morphMeshCount++;
+      }
+      if (n.isBone) boneCount++;
+    });
+    
+    // Get expressions
+    const expressions = vrm.expressionManager?.expressions || [];
+    const exprInfo = expressions.map(expr => {
+      const name = expr.expressionName || 'unknown';
+      const preset = expr.preset || 'custom';
+      const morphCount = expr.morphTargetBinds?.length || 0;
+      return { name, preset, morphCount };
+    });
+    
+    // Build expression map
+    expressionMap = {};
+    exprInfo.forEach((e, i) => { expressionMap[e.name] = { preset: e.preset, index: i }; });
+    
+    // Find specific expressions
+    const findExpr = (keywords) => {
+      return exprInfo.find(e => {
+        const low = e.name.toLowerCase();
+        const presetLow = e.preset.toLowerCase();
+        return keywords.some(k => low.includes(k) || presetLow.includes(k));
+      });
+    };
+    
+    const blinkExpr = findExpr(['blink', '眨眼', 'eyeclose', 'eye_close']);
+    const smileExpr = findExpr(['smile', 'joy', 'happy', '开心', '微笑']);
+    const aaExpr = findExpr(['aa', 'a ', 'mouthopen', 'mouth_open', 'jaw', '张嘴', 'あ']);
+    
+    // Group by preset
+    const presetGroups = {};
+    exprInfo.forEach(e => {
+      if (!presetGroups[e.preset]) presetGroups[e.preset] = [];
+      presetGroups[e.preset].push(e.name);
+    });
+    
+    // Render info
+    infoEl.innerHTML = `
+      <div class="section-title">📊 模型概览</div>
+      名称: <strong>${vrm.meta?.name || '未命名'}</strong><br>
+      VRM 版本: ${vrm.meta?.metaVersion || '1.0'}<br>
+      Mesh 数量: ${meshCount}<br>
+      骨骼数量: ${boneCount}<br>
+      顶点数: ${totalVerts.toLocaleString()}<br>
+      三角面: ${Math.round(totalTris).toLocaleString()}<br>
+      Morph 网格: ${morphMeshCount}<br>
+      
+      <div class="section-title">😊 表情系统 (${exprInfo.length} 个)</div>
+      <div style="font-size:11px; color:#999; margin-bottom:5px">
+        眨眼: ${blinkExpr ? '✅ ' + blinkExpr.name : '❌ 未找到'}<br>
+        微笑: ${smileExpr ? '✅ ' + smileExpr.name : '❌ 未找到'}<br>
+        张嘴: ${aaExpr ? '✅ ' + aaExpr.name : '❌ 未找到'}
+      </div>
+      
+      <div class="section-title">📁 按 Preset 分组</div>
+      <div class="expr-list">
+        ${Object.entries(presetGroups).map(([preset, names]) => `
+          <div class="expr-item">
+            <strong>${preset}</strong> <span class="expr-tag">${names.length}</span><br>
+            <span style="color:#888; font-size:10px">${names.join(', ')}</span>
+          </div>
+        `).join('')}
+      </div>
+      
+      <div class="section-title">📋 完整表情列表</div>
+      <div class="expr-list">
+        ${exprInfo.map(e => `
+          <div class="expr-item">
+            ${e.name}
+            <span class="expr-tag">${e.preset}</span>
+            <span style="color:#666; float:right">${e.morphCount} morphs</span>
+          </div>
+        `).join('')}
+      </div>
+    `;
+    
+    statusEl.textContent = '✅ 加载成功！';
+    statusEl.style.color = '#4f4';
+    downloadBtn.disabled = false;
+    downloadMapBtn.disabled = false;
+    testBlinkBtn.disabled = !blinkExpr;
+    testSmileBtn.disabled = !smileExpr;
+    testAaBtn.disabled = !aaExpr;
+    
+    // Store test expression names
+    window._testExprs = {
+      blink: blinkExpr?.name,
+      smile: smileExpr?.name,
+      aa: aaExpr?.name
+    };
+  },
+  (xhr) => {
+    const pct = xhr.total ? Math.round(xhr.loaded / xhr.total * 100) : '...';
+    statusEl.textContent = `加载中... ${pct}%`;
+  },
+  (err) => {
+    console.error(err);
+    statusEl.textContent = '❌ 加载失败';
+    statusEl.style.color = '#f44';
+    infoEl.innerHTML = `<span style="color:#f44">${err.message}</span>`;
+  }
+);
+
+// ===== Test expressions =====
+function testExpression(exprName) {
+  if (!currentVRM || !exprName) return;
+  
+  const em = currentVRM.expressionManager;
+  if (!em) return;
+  
+  // Set value to 1.0
+  em.setValue(exprName, 1.0);
+  
+  setTimeout(() => {
+    em.setValue(exprName, 0.0);
+  }, 1000);
+}
+
+testBlinkBtn.addEventListener('click', () => testExpression(window._testExprs.blink));
+testSmileBtn.addEventListener('click', () => testExpression(window._testExprs.smile));
+testAaBtn.addEventListener('click', () => testExpression(window._testExprs.aa));
+
+// ===== Download GLB =====
+downloadBtn.addEventListener('click', () => {
+  if (!currentVRM) return;
+  statusEl.textContent = '正在导出 GLB...';
+  
+  // Clone scene and export
+  const exportScene = currentVRM.scene.clone(true);
+  
+  const exporter = new GLTFExporter();
+  exporter.parse(
+    exportScene,
+    (result) => {
+      const blob = new Blob([result], { type: 'model/gltf-binary' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'custom-girl.glb';
+      a.click();
+      URL.revokeObjectURL(url);
+      statusEl.textContent = '✅ GLB 已导出！';
+    },
+    (err) => {
+      statusEl.textContent = '❌ 导出失败: ' + err.message;
+      statusEl.style.color = '#f44';
+    },
+    { binary: true, onlyVisible: false, truncateDrawRange: false }
+  );
+});
+
+// ===== Download expression map =====
+downloadMapBtn.addEventListener('click', () => {
+  if (!currentVRM) return;
+  
+  const expressions = currentVRM.expressionManager?.expressions || [];
+  const data = {
+    name: currentVRM.meta?.name || 'custom-girl',
+    totalExpressions: expressions.length,
+    expressions: expressions.map(e => ({
+      name: e.expressionName,
+      preset: e.preset,
+      morphBinds: e.morphTargetBinds?.length || 0
+    }))
+  };
+  
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'expression-map.json';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+// ===== Resize =====
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ===== Animate =====
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = clock.getDelta();
+  if (currentVRM) {
+    currentVRM.update(delta);
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>

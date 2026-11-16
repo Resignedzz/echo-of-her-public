@@ -1,0 +1,34 @@
+{
+  "format": "echo-action/v1",
+  "name": "hug",
+  "label": "拥抱",
+  "description": "双臂向前环抱，像要抱住对方",
+  "duration": 2.2,
+  "priority": 3,
+  "source": "chat-keyword",
+  "keywords": ["抱抱", "拥抱", "抱一个", "想抱", "hug"],
+  "moods": ["affectionate"],
+  "transition": { "transIn": 0.4, "transOut": 0.5, "ease": "ease", "layerDelay": 1.1 },
+  "bones": {
+    "rightArm": {
+      "x": { "raise": 1.00, "at": 0.5, "hold": 0.7, "release": 0.55, "ease": "ease" },
+      "z": { "raise": 0.30, "at": 0.5, "hold": 0.7, "release": 0.55, "ease": "ease" }
+    },
+    "leftArm": {
+      "x": { "raise": 1.00, "at": 0.5, "hold": 0.7, "release": 0.55, "ease": "ease" },
+      "z": { "raise": -0.30, "at": 0.5, "hold": 0.7, "release": 0.55, "ease": "ease" }
+    },
+    "rightForeArm": {
+      "y": { "raise": 1.10, "at": 0.55, "hold": 0.6, "release": 0.55, "ease": "ease" }
+    },
+    "leftForeArm": {
+      "y": { "raise": -1.10, "at": 0.55, "hold": 0.6, "release": 0.55, "ease": "ease" }
+    },
+    "chest": {
+      "x": { "raise": 0.10, "at": 0.5, "hold": 0.7, "release": 0.55, "ease": "ease" }
+    },
+    "head": {
+      "x": { "raise": 0.06, "at": 0.5, "hold": 0.7, "release": 0.55, "ease": "ease" }
+    }
+  }
+}

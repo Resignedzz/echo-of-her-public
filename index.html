@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Echo of Her</title>
+<link rel="stylesheet" href="/web/style.css?v=4">
+</head>
+
+<body>
+
+<!-- ═══════ Setup Overlay ═══════ -->
+<div id="so">
+  <div class="setup-card">
+    <div class="setup-logo">✦</div>
+    <h2>Echo of Her</h2>
+    <div class="setup-subtitle">她的回响</div>
+    <p>创建一个属于你的 AI 伴侣，她会记住你的每句话，感知你的情绪</p>
+    <input type="text" id="ni" placeholder="给她取一个名字" maxlength="20" />
+    <input type="text" id="ai" placeholder="Avatar URL（选填，留空用默认形象）" />
+    <div class="setup-hint">点「用照片创建」上传 ReadyPlayerMe 照片生成 3D 形象，或粘贴已有的 .glb 链接</div>
+    <button class="setup-btn" onclick="openRPMDemo()">用照片创建形象</button>
+    <div style="margin-top:12px">
+      <button class="setup-btn setup-btn-secondary" onclick="begin()">跳过，使用默认</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════ RPM Creator Overlay ═══════ -->
+<div id="rpm-overlay" class="hidden">
+  <div class="rpm-bar">
+    <span>创建你的 3D 形象</span>
+    <button onclick="closeRPM()">关闭</button>
+  </div>
+  <div class="rpm-hint">上传正面照片 → 调整细节 → 点击右下角 ✓ 导出 → 自动加载到场景</div>
+  <iframe id="rpm-frame" allow="camera; microphone"></iframe>
+</div>
+
+<!-- ═══════ App Shell ═══════ -->
+<div id="app" class="hidden">
+
+  <!-- Sidebar -->
+  <nav id="sidebar">
+    <div class="sidebar-logo">
+      <div id="sidebar-pet-sprite" class="sidebar-pet-sprite"></div>
+    </div>
+    <div class="sidebar-nav">
+      <button class="nav-item active" data-page="chat" title="对话">
+        <span class="nav-icon">💬</span>
+        <span class="nav-label">对话</span>
+      </button>
+      <button class="nav-item" data-page="pet" title="桌宠">
+        <span class="nav-icon">🐾</span>
+        <span class="nav-label">桌宠</span>
+      </button>
+      <button class="nav-item" data-page="memory" title="记忆">
+        <span class="nav-icon">🧠</span>
+        <span class="nav-label">记忆</span>
+      </button>
+      <button class="nav-item" data-page="skills" title="技能">
+        <span class="nav-icon">✨</span>
+        <span class="nav-label">技能</span>
+      </button>
+      <button class="nav-item" data-page="persona" title="人格">
+        <span class="nav-icon">👤</span>
+        <span class="nav-label">人格</span>
+      </button>
+      <button class="nav-item" data-page="settings" title="设置">
+        <span class="nav-icon">⚙️</span>
+        <span class="nav-label">设置</span>
+      </button>
+    </div>
+    <div class="sidebar-bottom">
+      <button class="nav-item" id="micToggleSidebar" title="语音开关">
+        <span class="nav-icon" id="micIconSidebar">🎤</span>
+        <span class="nav-label">语音</span>
+      </button>
+      <button class="nav-item" id="quitBtn" title="退出">
+        <span class="nav-icon">🚪</span>
+        <span class="nav-label">退出</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Main Content -->
+  <main id="main-content">
+    <!-- Window Controls (draggable + buttons) -->
+    <div id="window-bar">
+      <div id="drag-area" title="拖拽移动"></div>
+      <div class="win-btns">
+        <button id="btn-minimize" title="最小化">─</button>
+        <button id="btn-maximize" title="最大化">□</button>
+        <button id="btn-close" title="关闭">✕</button>
+      </div>
+    </div>
+    <!-- Resize edges -->
+    <div class="resize-edge left"></div>
+    <div class="resize-edge right"></div>
+    <div class="resize-edge bottom"></div>
+    <div class="resize-edge top"></div>
+    <div class="resize-edge corner-tl"></div>
+    <div class="resize-edge corner-tr"></div>
+    <div class="resize-edge corner-bl"></div>
+    <div class="resize-edge corner-br"></div>
+
+    <!-- ═══ Chat Page ═══ -->
+    <section id="page-chat" class="page active">
+      <!-- Chat Header -->
+      <header class="page-header">
+        <div class="header-left">
+          <h1 id="chatTitle">对话</h1>
+          <div class="header-voice-controls">
+            <select id="voiceSelect" class="voice-select">
+              <optgroup label="女声">
+                <option value="xiaoxiao">晓晓 · 甜美</option>
+                <option value="xiaoyi">晓依 · 知性</option>
+              </optgroup>
+              <optgroup label="男声">
+                <option value="yunxi">云希 · 少年</option>
+                <option value="yunjian">云健 · 阳光</option>
+                <option value="yunxia">云夏 · 文雅</option>
+                <option value="yunyang">云扬 · 成熟</option>
+              </optgroup>
+              <optgroup label="地域特色">
+                <option value="xiaobei">晓北 · 东北</option>
+                <option value="xiaoni">晓妮 · 陕西</option>
+              </optgroup>
+            </select>
+          </div>
+        </div>
+        <div class="header-right">
+          <span id="emotionBadge" class="emotion-badge">❓ 未知</span>
+          <div class="review-entry" id="reviewEntry">
+            <button id="reviewBtn" class="icon-btn" title="学习成果">🌱<span id="reviewBadge" class="review-badge" style="display:none"></span></button>
+            <div class="review-popover" id="reviewPopover" style="display:none"></div>
+          </div>
+          <button id="toggleParticle" class="icon-btn" title="粒子模式">✨</button>
+          <button id="toggleFaceMesh" class="icon-btn" title="表情感知" style="opacity:0.5">📷</button>
+          <button id="toggle3d" class="icon-btn" title="切换 3D 形象">🎭</button>
+          <button id="toggleHistory" class="icon-btn" title="历史">📜</button>
+        </div>
+      </header>
+
+      <!-- Chat Body (全屏 3D + 底部输入框) -->
+      <div class="chat-body chat-body-vertical chat-body-fullscreen">
+
+        <!-- 3D Scene (全屏) -->
+        <div id="scene3d-panel" class="scene3d-panel scene3d-panel-top">
+          <div class="scene3d-inner" id="sc">
+            <div class="scene-overlay"></div>
+            <div class="model-loader" id="ml"><div class="spinner"></div><span>加载形象中...</span></div>
+            <div class="nameplate" id="nameplate"><h1 id="dn"></h1></div>
+            <!-- Subtitle bar 悬浮 -->
+            <div class="subtitle-bar subtitle-float" id="sb">
+              <span class="subtitle-label" id="sl"></span>
+              <span id="stx"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部: 只留输入框 -->
+        <div class="chat-bottom chat-bottom-slim">
+          <!-- Voice status mini (隐藏在内部，保持 ID) -->
+          <div class="voice-bar voice-hidden" id="vb" style="display:none">
+            <div class="voice-dot" id="dot"></div>
+            <div class="waveform-box"><canvas id="wc"></canvas></div>
+            <div class="voice-status-text" id="stxt">就绪</div>
+          </div>
+          <!-- Chat Input -->
+          <div class="chat-input-area">
+            <input type="text" id="mi" placeholder="也可以打字说话..." onkeydown="if(event.key==='Enter'){event.preventDefault();if(typeof sendMsg==='function')sendMsg()}" />
+            <button class="mic-btn" id="mto" onclick="toggleMic()" title="语音">🎤</button>
+            <button class="send-btn" onclick="sendMsg()" title="发送">↑</button>
+          </div>
+        </div>
+
+        <!-- 历史抽屉 (可折叠) -->
+        <div class="chat-history-drawer" id="hd">
+          <div class="chat-history-header">
+            <span>历史对话</span>
+            <button class="chat-history-close" id="hdc">×</button>
+          </div>
+          <div class="chat-messages" id="cm"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ Memory Page ═══ -->
+    <section id="page-memory" class="page">
+      <header class="page-header">
+        <h1>🧠 记忆</h1>
+      </header>
+      <div class="page-body">
+        <div class="memory-stats" id="memoryStats"></div>
+        <div class="memory-toolbar">
+          <input type="text" id="memorySearch" placeholder="搜索记忆..." />
+          <div class="memory-filters" id="memoryFilters">
+            <button class="filter-tag active" data-cat="all">全部</button>
+            <button class="filter-tag" data-cat="identity">身份</button>
+            <button class="filter-tag" data-cat="preference">偏好</button>
+            <button class="filter-tag" data-cat="habit">习惯</button>
+            <button class="filter-tag" data-cat="emotional">情感</button>
+            <button class="filter-tag" data-cat="work">工作</button>
+            <button class="filter-tag" data-cat="social">社交</button>
+            <button class="filter-tag" data-cat="other">其他</button>
+          </div>
+        </div>
+        <div class="memory-list" id="memoryList"></div>
+        <div class="memory-section-title">用户画像</div>
+        <div class="profile-list" id="profileList"></div>
+      </div>
+    </section>
+
+    <!-- ═══ Persona Page ═══ -->
+    <section id="page-persona" class="page">
+      <header class="page-header">
+        <h1>👤 人格</h1>
+      </header>
+      <div class="page-body">
+        <!-- 她的成长状态 -->
+        <div class="growth-card" id="growthCard">
+          <div class="growth-stage-banner" id="growthStageBanner"></div>
+          <div class="growth-dimensions" id="growthDimensions"></div>
+        </div>
+        <div class="persona-card">
+          <div class="persona-section">
+            <h3>人格档案</h3>
+            <div class="persona-info-grid" id="personaInfo"></div>
+          </div>
+          <div class="persona-section">
+            <h3>对话风格 & 情感模式</h3>
+            <div id="personaStyle"></div>
+          </div>
+          <div class="persona-section">
+            <h3>人格 Prompt 预览</h3>
+            <pre class="prompt-preview" id="promptPreview"></pre>
+          </div>
+        </div>
+        <div class="persona-card">
+          <h3>导入聊天记录</h3>
+          <p class="import-hint">上传 JSON 格式的聊天记录文件，自动提取人格信息</p>
+          <div class="import-area" id="importArea">
+            <input type="file" id="importFile" accept=".json,.txt,.csv" hidden />
+            <button class="action-btn" onclick="document.getElementById('importFile').click()">选择文件</button>
+            <div id="importStatus"></div>
+          </div>
+          <button class="action-btn" onclick="triggerExtract()" style="margin-top:12px">提取记忆</button>
+          <div id="extractStatus"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ Pet Page ═══ -->
+    <section id="page-pet" class="page">
+      <header class="page-header">
+        <h1>🐾 桌宠</h1>
+      </header>
+      <div class="page-body pet-page-body">
+        <!-- 精灵图展示区 -->
+        <div class="pet-sprite-display">
+          <div id="pet-sprite-canvas" class="pet-sprite-canvas"></div>
+          <div class="pet-mood-badge" id="petMoodBadge">😊 开心</div>
+        </div>
+
+        <!-- 亲密度面板 -->
+        <div class="pet-intimacy-panel">
+          <div class="intimacy-header">
+            <span class="intimacy-level" id="petLevel">Lv.1 初识</span>
+            <span class="intimacy-pts" id="petPts">0 pts</span>
+          </div>
+          <div class="intimacy-bar-wrap">
+            <div class="intimacy-bar" id="petIntimacyBar" style="width:0%"></div>
+          </div>
+          <div class="intimacy-meta">
+            <span id="petStreak">连续登录 0 天</span>
+            <span id="petNextLevel">下一级: 20 pts</span>
+          </div>
+        </div>
+
+        <!-- 天气与提醒面板 -->
+        <div class="pet-info-grid">
+          <div class="pet-info-card">
+            <div class="info-card-icon">🌤️</div>
+            <div class="info-card-body">
+              <div class="info-card-title" id="petWeatherTemp">--°</div>
+              <div class="info-card-desc" id="petWeatherDesc">加载中</div>
+            </div>
+          </div>
+          <div class="pet-info-card">
+            <div class="info-card-icon">⏰</div>
+            <div class="info-card-body">
+              <div class="info-card-title" id="petNextReminder">无提醒</div>
+              <div class="info-card-desc" id="petReminderDesc">久坐/喝水</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 桌宠大小调整 -->
+        <div class="pet-size-control">
+          <label class="pet-size-label">桌宠大小</label>
+          <div class="pet-size-slider-wrap">
+            <input type="range" id="petSizeSlider" class="pet-size-slider" min="0.5" max="2.0" step="0.1" value="1.0">
+            <span id="petSizeValue" class="pet-size-value">100%</span>
+          </div>
+        </div>
+
+        <!-- 动作按钮 -->
+        <div class="pet-actions-grid">
+          <button class="pet-action-btn" onclick="window.triggerPetAction?.('sleep')">😴 休息</button>
+          <button class="pet-action-btn" onclick="window.triggerPetAction?.('wave')">👋 挥手</button>
+          <button class="pet-action-btn" onclick="window.triggerPetAction?.('happy')">😊 开心</button>
+          <button class="pet-action-btn" onclick="window.triggerPetAction?.('affection')">🥰 撒娇</button>
+          <button class="pet-action-btn" onclick="window.triggerPetAction?.('agree')">👍 同意</button>
+          <button class="pet-action-btn" onclick="window.triggerPetAction?.('think')">🤔 疑惑</button>
+          <button class="pet-action-btn" onclick="window.triggerPetAction?.('sad')">😢 难过</button>
+          <button class="pet-action-btn" onclick="window.triggerPetAction?.('angry')">😤 生气</button>
+          <button class="pet-action-btn" onclick="window.triggerPetAction?.('stretch')">🤗 伸懒腰</button>
+          <button class="pet-action-btn" onclick="window.triggerPetAction?.('idle')">🍃 待机</button>
+          <button class="pet-action-btn" onclick="window.triggerPetAction?.('awake')">☀️ 唤醒</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ Skills Page ═══ -->
+    <section id="page-skills" class="page">
+      <header class="page-header">
+        <h1>✨ 技能成长</h1>
+        <div class="skills-header-stats" id="skillsHeaderStats"></div>
+      </header>
+      <div class="page-body skills-page">
+        <!-- 总览卡片 -->
+        <div class="skills-overview" id="skillsOverview"></div>
+        
+        <!-- 用户偏好画像 -->
+        <div class="preference-section" id="preferenceSection">
+          <div class="preference-header">
+            <h2>💝 她眼中的你</h2>
+            <span class="pref-subtitle">和你相处越久，她越懂你</span>
+          </div>
+          <div class="preference-grid" id="preferenceGrid"></div>
+        </div>
+
+        <div class="skills-layout">
+          <!-- 技能卡片网格 -->
+          <div class="skills-grid" id="skillsGrid"></div>
+
+          <!-- 详情面板 -->
+          <div class="skill-detail-panel" id="skillDetailPanel">
+            <div class="skill-detail-empty" id="skillDetailEmpty">
+              <div class="empty-icon">🔍</div>
+              <p>选择一个技能查看详情</p>
+            </div>
+            <div class="skill-detail-content" id="skillDetailContent" style="display:none">
+              <div class="skill-detail-header">
+                <div class="skill-detail-icon" id="detailIcon">💡</div>
+                <div class="skill-detail-info">
+                  <h2 id="detailName">技能名称</h2>
+                  <div class="skill-detail-level" id="detailLevel">Lv.1 初学者</div>
+                </div>
+              </div>
+
+              <div class="skill-detail-section">
+                <h3>成长进度</h3>
+                <div class="skill-detail-exp">
+                  <div class="exp-bar-large"><div class="exp-bar-fill" id="detailExpFill"></div></div>
+                  <div class="exp-text" id="detailExpText">0 / 50</div>
+                </div>
+              </div>
+
+              <div class="skill-detail-stats">
+                <div class="stat-item">
+                  <div class="stat-value" id="detailUseCount">0</div>
+                  <div class="stat-label">使用次数</div>
+                </div>
+                <div class="stat-item">
+                  <div class="stat-value" id="detailSuccessRate">0%</div>
+                  <div class="stat-label">成功率</div>
+                </div>
+                <div class="stat-item">
+                  <div class="stat-value" id="detailAvgIter">0</div>
+                  <div class="stat-label">平均迭代</div>
+                </div>
+              </div>
+
+              <div class="skill-detail-section">
+                <h3>🦋 进化路径</h3>
+                <div class="evolution-path" id="detailEvolutionPath"></div>
+              </div>
+
+              <div class="skill-detail-section">
+                <h3>💡 学到的技巧</h3>
+                <div class="learned-tips" id="detailTips"></div>
+              </div>
+
+              <div class="skill-detail-section">
+                <h3>📜 成长历史</h3>
+                <div class="growth-timeline" id="detailTimeline"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ Settings Page ═══ -->
+    <section id="page-settings" class="page">
+      <header class="page-header">
+        <h1>⚙️ 设置</h1>
+      </header>
+      <div class="page-body">
+        <div class="settings-grid">
+          <!-- LLM -->
+          <div class="settings-card">
+            <h3>🤖 LLM 后端</h3>
+            <div class="setting-row">
+              <label>后端类型</label>
+              <select id="llmBackend">
+                <option value="deepseek">DeepSeek</option>
+                <option value="ollama">Ollama</option>
+              </select>
+            </div>
+            <div class="setting-row" id="apiKeyRow">
+              <label>API Key</label>
+              <input type="password" id="apiKey" placeholder="sk-..." />
+            </div>
+            <div class="setting-row" id="ollamaUrlRow" style="display:none">
+              <label>Ollama URL</label>
+              <input type="text" id="ollamaUrl" placeholder="http://localhost:11434" />
+            </div>
+            <div class="setting-row" id="ollamaModelRow" style="display:none">
+              <label>模型名称</label>
+              <input type="text" id="ollamaModel" placeholder="qwen2.5:7b" />
+            </div>
+            <button class="action-btn" onclick="saveLLMSettings()">保存</button>
+            <div id="llmStatus"></div>
+          </div>
+
+          <!-- TTS -->
+          <div class="settings-card">
+            <h3>🔊 语音合成</h3>
+            <div class="setting-row">
+              <label>音色</label>
+              <select id="ttsVoice">
+                <option value="xiaoxiao">晓晓 (温柔女声)</option>
+                <option value="xiaoyi">晓依 (甜美女声)</option>
+                <option value="yunxi">云希 (少年男声)</option>
+                <option value="yunjian">云健 (阳光男声)</option>
+                <option value="yunxia">云夏 (文雅男声)</option>
+                <option value="yunyang">云扬 (成熟男声)</option>
+                <option value="xiaobei">晓北 (东北女声)</option>
+                <option value="xiaoni">晓妮 (陕西女声)</option>
+              </select>
+            </div>
+            <button class="action-btn" onclick="previewVoice()">试听</button>
+          </div>
+
+          <!-- Emotion -->
+          <div class="settings-card">
+            <h3>👁️ 情绪感知</h3>
+            <div class="setting-row">
+              <label>启用摄像头情绪感知</label>
+              <label class="toggle">
+                <input type="checkbox" id="emotionToggle" />
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="setting-row">
+              <label>检测间隔</label>
+              <select id="emotionInterval">
+                <option value="30000">30 秒</option>
+                <option value="60000" selected>60 秒</option>
+                <option value="120000">2 分钟</option>
+                <option value="300000">5 分钟</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 3D Appearance -->
+          <div class="settings-card">
+            <h3>🎭 3D 形象</h3>
+            <div class="setting-row">
+              <label>模型选择</label>
+              <select id="avatarSelect" style="flex:1;background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px 10px;color:var(--text-secondary);font-size:0.8rem;outline:none;">
+              </select>
+            </div>
+            <div class="setting-row" style="flex-wrap:wrap;gap:6px;">
+              <label style="width:100%;">自定义 URL</label>
+              <input type="text" id="avatarUrlInput" placeholder="粘贴 .glb 链接..." style="flex:1;min-width:150px;background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px 10px;color:var(--text-secondary);font-size:0.8rem;outline:none;">
+              <button class="action-btn" onclick="(() => { const u=document.getElementById('avatarUrlInput').value.trim(); if(u){window.switchAvatar(u);document.getElementById('avatarSelect').value='custom'} })()" style="padding:6px 12px;font-size:0.8rem;">加载</button>
+            </div>
+            <div class="setting-row"><label>发色</label><div class="sp-colors" id="hairColors"></div></div>
+            <div class="setting-row"><label>衣服色</label><div class="sp-colors" id="clothColors"></div></div>
+            <div class="setting-row"><label>肤色</label><div class="sp-colors" id="skinColors"></div></div>
+            <div class="setting-row"><label>姿态</label><div class="sp-poses">
+              <button class="sp-pose-btn active" data-pose="stand">站立</button>
+              <button class="sp-pose-btn" data-pose="sit">坐下</button>
+              <button class="sp-pose-btn" data-pose="lean">慵懒</button>
+              <button class="sp-pose-btn" data-pose="against">靠墙</button>
+              <button class="sp-pose-btn" data-pose="akimbo">叉腰</button>
+              <button class="sp-pose-btn" data-pose="shy">害羞</button>
+            </div></div>
+            <div class="setting-row"><label></label><button class="action-btn" onclick="window.resetAvatarColors?.()" style="padding:6px 12px;font-size:0.8rem;">🔄 恢复原始色</button></div>
+          </div>
+
+          <!-- Window -->
+          <div class="settings-card">
+            <h3>🪟 窗口</h3>
+            <div class="setting-row">
+              <label>始终置顶</label>
+              <label class="toggle">
+                <input type="checkbox" id="alwaysOnTop" />
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="setting-row">
+              <label>透明度</label>
+              <input type="range" id="opacityRange" min="50" max="100" value="100" />
+              <span id="opacityVal">100%</span>
+            </div>
+          </div>
+
+          <!-- 语音识别热词（热更新） -->
+          <div class="settings-card">
+            <h3>🎙️ 语音热词</h3>
+            <div style="font-size:0.72rem;color:var(--text-secondary);margin-bottom:8px;line-height:1.5;">
+              逗号分隔。识别时优先匹配这些词，保存后下一次说话立即生效，无需重启。
+            </div>
+            <textarea id="sttHotwords" rows="3" placeholder="Echo，小忆，情绪识别"
+              style="width:100%;box-sizing:border-box;background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;color:var(--text-secondary);font-size:0.78rem;outline:none;resize:vertical;"></textarea>
+            <div style="display:flex;align-items:center;gap:10px;margin-top:8px;">
+              <button class="action-btn" onclick="saveSttHotwords()" style="padding:6px 12px;font-size:0.8rem;">保存热词</button>
+              <span id="sttHotwordStatus" style="font-size:0.75rem;color:var(--text-secondary);"></span>
+            </div>
+          </div>
+
+          <!-- Data -->
+          <div class="settings-card">
+            <h3>💾 数据管理</h3>
+            <button class="action-btn" onclick="exportData()">导出所有数据</button>
+            <button class="action-btn danger" onclick="clearAllData()" style="margin-top:8px">清除所有数据</button>
+            <div id="dataStatus"></div>
+          </div>
+
+          <!-- Autonomy Grants（学习系统 P2） -->
+          <div class="settings-card">
+            <h3>🛡️ 自主权授权</h3>
+            <div style="font-size:0.72rem;color:var(--text-secondary);margin-bottom:8px;line-height:1.5;">
+              L0 自主执行 · L1 生效并告知 · L2 先问我再生效
+            </div>
+            <div id="grantsList"></div>
+          </div>
+
+          <!-- Learning Feed（学习系统 P2） -->
+          <div class="settings-card">
+            <h3>🌱 学习动态</h3>
+            <div id="reviewPending"></div>
+            <div id="learningJournal" style="max-height:260px;overflow-y:auto;margin-top:8px;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- Three.js importmap -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+    "three-vrm": "/web/lib/three-vrm/three-vrm.module.js",
+    "@pixiv/three-vrm": "/web/lib/three-vrm/three-vrm.module.js",
+    "@pixiv/three-vrm/core": "/web/lib/three-vrm/three-vrm-core.module.js"
+  }
+}
+</script>
+<script type="module" src="/web/scene.js?v=182"></script>
+<script defer src="/web/camera-manager.js?v=2"></script>
+<script defer src="/web/face-mesh-blendshapes.js?v=10"></script>
+<script defer src="/web/mimic.js?v=31"></script>
+<script defer src="/web/setup.js?v=4"></script>
+<script defer src="/web/skill-system.js?v=1"></script>
+<script defer src="/web/chat.js?v=27"></script>
+<script defer src="/web/memory.js?v=2"></script>
+<script defer src="/web/persona.js?v=2"></script>
+<script defer src="/web/settings.js?v=6"></script>
+<script defer src="/web/pet-page.js?v=8"></script>
+<script>
+// ── Window controls (via preload bridge) ──
+document.getElementById('btn-minimize')?.addEventListener('click', () => {
+  window.echoAPI?.minimize();
+});
+document.getElementById('btn-maximize')?.addEventListener('click', () => {
+  window.echoAPI?.maximize();
+});
+document.getElementById('btn-close')?.addEventListener('click', () => {
+  window.echoAPI?.close();
+});
+
+// ── 粒子模式切换 ──
+document.getElementById('toggleParticle')?.addEventListener('click', () => {
+  const btn = document.getElementById('toggleParticle');
+  if (typeof window.toggleParticleMode !== 'function') return;
+  const on = window.toggleParticleMode();
+  btn.style.opacity = on ? '1' : '0.5';
+  btn.title = on ? '粒子模式（点击关闭）' : '粒子模式';
+});
+
+// ── Face Mesh 表情感知 ──
+document.getElementById('toggleFaceMesh')?.addEventListener('click', async () => {
+  const btn = document.getElementById('toggleFaceMesh');
+  if (!window.FaceMeshModule) { console.warn('FaceMeshModule not loaded'); return; }
+  const status = window.FaceMeshModule.getStatus();
+  if (status.running) {
+    window.FaceMeshModule.stop();
+    btn.style.opacity = '0.5';
+    btn.title = '表情感知';
+    if (window.setResonanceMood) window.setResonanceMood('neutral');
+    // 关闭 VRM 实时表情同步
+    if (window.toggleFaceCamSync) window.toggleFaceCamSync(false);
+  } else {
+    const ok = await window.FaceMeshModule.start();
+    if (ok) {
+      btn.style.opacity = '1';
+      btn.title = '表情感知中（点击关闭）';
+      // 开启 VRM 实时表情同步
+      if (window.toggleFaceCamSync) window.toggleFaceCamSync(true);
+    }
+  }
+});
+
+// 表情感知 → 粒子共鸣 + setMood 联动（等 defer 脚本加载后执行）
+window.addEventListener('DOMContentLoaded', () => {
+  if (!window.FaceMeshModule) return;
+  let _lastFaceMood = 'neutral';
+  let _faceMoodTimer = null;
+  window.FaceMeshModule.onMoodChange((mood, confidence) => {
+    if (mood === _lastFaceMood) return;
+    _lastFaceMood = mood;
+    if (window.setResonanceMood) window.setResonanceMood(mood);
+    if (confidence > 0.7 && mood !== 'absent' && mood !== 'neutral') {
+      clearTimeout(_faceMoodTimer);
+      _faceMoodTimer = setTimeout(() => {
+        if (window.setMood) window.setMood(mood);
+      }, 500);
+    }
+  });
+
+  // ── 历史抽屉 ──
+  const hd = document.getElementById('hd');
+  const hdc = document.getElementById('hdc');
+  document.getElementById('toggleHistory')?.addEventListener('click', () => {
+    hd?.classList.toggle('open');
+  });
+  hdc?.addEventListener('click', () => hd?.classList.remove('open'));
+});
+// Double-click drag area to maximize
+document.getElementById('drag-area')?.addEventListener('dblclick', () => {
+  window.echoAPI?.maximize();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>M1 阶段开发任务清单</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  background: #e8e4de;
+  color: #4a4642;
+  line-height: 1.7;
+  padding: 2rem;
+}
+.container { max-width: 1000px; margin: 0 auto; }
+h1 {
+  font-size: 1.8rem; color: #4a4642;
+  border-bottom: 3px solid #8b9a8e;
+  padding-bottom: 0.5rem; margin-bottom: 0.5rem;
+}
+.subtitle { color: #8a8680; margin-bottom: 1.5rem; font-size: 0.95rem; }
+
+.summary-bar {
+  display: flex; gap: 1rem;
+  margin-bottom: 1.5rem; flex-wrap: wrap;
+}
+.summary-item {
+  flex: 1; min-width: 120px;
+  background: #f2efe9; border-radius: 10px;
+  padding: 1rem; text-align: center;
+  box-shadow: 0 2px 6px rgba(74,70,66,0.05);
+}
+.summary-item .num { font-size: 1.8rem; font-weight: 700; color: #8b9a8e; }
+.summary-item .label { font-size: 0.85rem; color: #6b6760; margin-top: 2px; }
+
+.module {
+  background: #f2efe9;
+  border-radius: 12px;
+  padding: 1.2rem 1.5rem;
+  margin-bottom: 1.2rem;
+  box-shadow: 0 2px 8px rgba(74,70,66,0.06);
+}
+.module-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 0.8rem;
+}
+.module-title {
+  font-size: 1.15rem; font-weight: 600; color: #4a4642;
+  display: flex; align-items: center; gap: 0.6rem;
+}
+.module-icon { font-size: 1.3rem; }
+.module-progress {
+  font-size: 0.8rem; color: #8b9a8e;
+  background: #e8e4de; padding: 3px 10px; border-radius: 10px;
+}
+
+.task {
+  display: flex; align-items: flex-start;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid #e0ddd7;
+  gap: 0.8rem;
+}
+.task:last-child { border-bottom: none; }
+.task-check {
+  width: 18px; height: 18px; flex-shrink: 0;
+  border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 0.75rem; margin-top: 2px;
+}
+.task-check.done { background: #8b9a8e; color: #fff; }
+.task-check.doing { background: #c4a882; color: #fff; }
+.task-check.todo { background: #d8d4ce; color: #8a8680; }
+.task-content { flex: 1; }
+.task-name { font-weight: 500; color: #4a4642; }
+.task-desc { font-size: 0.85rem; color: #8a8680; margin-top: 2px; }
+.task-meta {
+  display: flex; gap: 0.6rem; margin-top: 4px;
+  flex-wrap: wrap;
+}
+.task-tag {
+  font-size: 0.7rem; padding: 1px 8px;
+  border-radius: 8px; background: #e8e4de; color: #6b6760;
+}
+.task-file {
+  font-size: 0.75rem; color: #8b9a8e;
+  font-family: 'Consolas', monospace;
+}
+
+.subtask {
+  margin-left: 2rem; margin-top: 0.3rem;
+  padding-left: 0.8rem; border-left: 2px solid #d8d4ce;
+}
+.subtask .task { padding: 0.35rem 0; }
+.subtask .task-name { font-weight: 400; font-size: 0.9rem; }
+
+.dependency {
+  background: #f5f1ea; border-radius: 8px;
+  padding: 0.8rem 1rem; margin: 0.8rem 0;
+  border-left: 3px solid #c4a882;
+  font-size: 0.85rem; color: #6b6760;
+}
+.dependency strong { color: #c4a882; }
+
+.test-section {
+  background: #f5f1ea;
+  border-radius: 10px;
+  padding: 1rem 1.2rem;
+  margin-top: 1rem;
+}
+.test-item {
+  display: flex; justify-content: space-between;
+  padding: 0.4rem 0;
+  border-bottom: 1px dashed #d8d4ce;
+  font-size: 0.9rem;
+}
+.test-item:last-child { border-bottom: none; }
+.test-result { font-weight: 600; color: #8b9a8e; }
+
+@media (max-width: 768px) {
+  .summary-bar { flex-direction: column; }
+  .container { padding: 0; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>M1 阶段开发任务清单</h1>
+<div class="subtitle">Echo of Her · 桌宠+对话+记忆+提醒+天气+亲密度+打包 · 2026.08</div>
+
+<div class="summary-bar">
+  <div class="summary-item">
+    <div class="num">7</div>
+    <div class="label">核心模块</div>
+  </div>
+  <div class="summary-item">
+    <div class="num">42</div>
+    <div class="label">子任务</div>
+  </div>
+  <div class="summary-item">
+    <div class="num">100%</div>
+    <div class="label">完成率</div>
+  </div>
+  <div class="summary-item">
+    <div class="num">12</div>
+    <div class="label">关键文件</div>
+  </div>
+</div>
+
+<!-- ============ 模块1 ============ -->
+<div class="module">
+<div class="module-header">
+  <div class="module-title"><span class="module-icon">🐾</span>1. 桌宠动作系统</div>
+  <div class="module-progress">100% 完成</div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">精灵图动作素材整理</div>
+    <div class="task-desc">11个动作的精灵图素材命名规范、尺寸统一</div>
+    <div class="task-meta">
+      <span class="task-tag">素材</span>
+      <span class="task-file">assets/pet-actions/pet-action-*.png</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">精灵图动画引擎</div>
+    <div class="task-desc">基于 background-position 的帧动画播放，支持 cols/rows/frames/fps 参数</div>
+    <div class="task-meta">
+      <span class="task-tag">核心</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">动作状态机</div>
+    <div class="task-desc">sleep 为默认态，动作播放完自动回退，情绪动作优先，互斥逻辑</div>
+    <div class="task-meta">
+      <span class="task-tag">核心</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">情绪联动</div>
+    <div class="task-desc">根据对话情绪自动匹配动作（happy/sad/angry/thinking）</div>
+    <div class="task-meta">
+      <span class="task-tag">联动</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">点击唤醒</div>
+    <div class="task-desc">sleep 状态下点击 → stretch → awake → 30秒后自动回 sleep</div>
+    <div class="task-meta">
+      <span class="task-tag">交互</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">待机随机动作</div>
+    <div class="task-desc">sleep 60~180秒后随机触发 idle/stretch 小动作，提升活物感</div>
+    <div class="task-meta">
+      <span class="task-tag">氛围</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">互动动画特效</div>
+    <div class="task-desc">弹跳/心跳/旋转/抖动 + 粒子/星光环/彩纸/爆裂/涟漪/飘叶/悬停歪头</div>
+    <div class="task-meta">
+      <span class="task-tag">视觉</span>
+      <span class="task-file">web/pet.html + web/style.css</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">主应用桌宠页面</div>
+    <div class="task-desc">主窗口内的桌宠详情页：精灵图大图+亲密度面板+天气卡片+动作按钮</div>
+    <div class="task-meta">
+      <span class="task-tag">UI</span>
+      <span class="task-file">web/pet-page.js + index.html + web/style.css</span>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ============ 模块2 ============ -->
+<div class="module">
+<div class="module-header">
+  <div class="module-title"><span class="module-icon">🖱️</span>2. 窗口交互</div>
+  <div class="module-progress">100% 完成</div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">透明置顶窗口</div>
+    <div class="task-desc">Electron 透明窗口 + alwaysOnTop + 无边框 + backgroundColor #00000000</div>
+    <div class="task-meta">
+      <span class="task-tag">核心</span>
+      <span class="task-file">pet-standalone/main.js + electron-app/main.js</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">拖拽移动窗口</div>
+    <div class="task-desc">点击捕获层 + 距离判断 + petWin IPC + 主进程按光标移动 + 10秒硬超时保护</div>
+    <div class="task-meta">
+      <span class="task-tag">交互</span>
+      <span class="task-file">pet-standalone/main.js + preload.js + web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">位置记忆</div>
+    <div class="task-desc">拖拽后保存到 userData/settings.json，重启恢复，多显示器安全校验</div>
+    <div class="task-meta">
+      <span class="task-tag">核心</span>
+      <span class="task-file">pet-standalone/main.js</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">聊天面板</div>
+    <div class="task-desc">气泡式对话 + 文字输入 + 发送按钮 + 自动滚动 + 自动展开/收起</div>
+    <div class="task-meta">
+      <span class="task-tag">UI</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">托盘图标 + 菜单</div>
+    <div class="task-desc">系统托盘图标 + 显示/隐藏宠物 + 退出菜单</div>
+    <div class="task-meta">
+      <span class="task-tag">系统</span>
+      <span class="task-file">electron-app/main.js</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">双窗口双向同步</div>
+    <div class="task-desc">主窗口↔桌宠窗口 IPC 双向动作同步，sync标记防循环</div>
+    <div class="task-meta">
+      <span class="task-tag">联动</span>
+      <span class="task-file">electron-app/main.js + preload.js</span>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ============ 模块3 ============ -->
+<div class="module">
+<div class="module-header">
+  <div class="module-title"><span class="module-icon">⏰</span>3. 时间问候 + 提醒</div>
+  <div class="module-progress">100% 完成</div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">分时段问候</div>
+    <div class="task-desc">早晨(6-10)/午餐(11-13)/傍晚(17-20)/夜间(22-24)/深夜(0-5) 五时段</div>
+    <div class="task-meta">
+      <span class="task-tag">核心</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">每时段多话术轮换</div>
+    <div class="task-desc">每个时段5条随机话术，每天每时段首次进入触发，避免重复</div>
+    <div class="task-meta">
+      <span class="task-tag">内容</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">深夜催睡</div>
+    <div class="task-desc">0-5点检测，5条催睡话术，配合sad/stretch动作</div>
+    <div class="task-meta">
+      <span class="task-tag">关怀</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">久坐提醒</div>
+    <div class="task-desc">45分钟无互动触发，stretch动作 + 轮换话术 + 自动展开面板8秒</div>
+    <div class="task-meta">
+      <span class="task-tag">健康</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">喝水提醒</div>
+    <div class="task-desc">60分钟无互动触发，wave动作 + 轮换话术，与久坐错开</div>
+    <div class="task-meta">
+      <span class="task-tag">健康</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">用户活动追踪</div>
+    <div class="task-desc">聊天/点击/拖拽均重置空闲计时器，visibility检测</div>
+    <div class="task-meta">
+      <span class="task-tag">基础</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ============ 模块4 ============ -->
+<div class="module">
+<div class="module-header">
+  <div class="module-title"><span class="module-icon">🌤️</span>4. 天气提醒</div>
+  <div class="module-progress">100% 完成</div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">天气数据源接入</div>
+    <div class="task-desc">wttr.in 免费API，j1格式，中文lang参数，无需key</div>
+    <div class="task-meta">
+      <span class="task-tag">数据</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">IP定位</div>
+    <div class="task-desc">ip-api.com 免费定位，返回经纬度+城市名，缓存7天</div>
+    <div class="task-meta">
+      <span class="task-tag">定位</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">4类天气提醒</div>
+    <div class="task-desc">下雨(降水>50%)/高温(≥35℃)/低温(≤5℃)/大风(≥6级)，每天每类最多1次</div>
+    <div class="task-meta">
+      <span class="task-tag">核心</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">每类多话术 + 动作联动</div>
+    <div class="task-desc">每类3条随机话术，rain=wave / heat=happy / cold=stretch / wind=wave</div>
+    <div class="task-meta">
+      <span class="task-tag">内容</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">缓存与刷新</div>
+    <div class="task-desc">30分钟刷新周期，localStorage缓存，离线可用</div>
+    <div class="task-meta">
+      <span class="task-tag">性能</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">天气面板(主应用)</div>
+    <div class="task-desc">主应用桌宠页面显示当前温度、城市、湿度、风速</div>
+    <div class="task-meta">
+      <span class="task-tag">UI</span>
+      <span class="task-file">web/pet-page.js</span>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ============ 模块5 ============ -->
+<div class="module">
+<div class="module-header">
+  <div class="module-title"><span class="module-icon">💖</span>5. 亲密度系统</div>
+  <div class="module-progress">100% 完成</div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">10级等级体系</div>
+    <div class="task-desc">初识→熟悉→朋友→好友→亲密→知心→默契→羁绊→守护→永恒</div>
+    <div class="task-meta">
+      <span class="task-tag">核心</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">亲密度获取途径</div>
+    <div class="task-desc">每日登录(+5~10含连续加成)/聊天(+1不限)/点击唤醒(+1日限5次)</div>
+    <div class="task-meta">
+      <span class="task-tag">核心</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">连续登录加成</div>
+    <div class="task-desc">连续登录天数增加每日奖励，最多+5，中断重置</div>
+    <div class="task-meta">
+      <span class="task-tag">留存</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">升级通知</div>
+    <div class="task-desc">升级时弹消息+happy动作+语音播报+自动展开面板10秒</div>
+    <div class="task-meta">
+      <span class="task-tag">反馈</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">升级庆祝动画</div>
+    <div class="task-desc">主应用桌宠页面：文字弹性放大 + 12颗爆炸粒子</div>
+    <div class="task-meta">
+      <span class="task-tag">视觉</span>
+      <span class="task-file">web/pet-page.js + web/style.css</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">持久化存储</div>
+    <div class="task-desc">localStorage echo_intimacy key，JSON存储pts/dailyClicks/lastLoginDate/streakDays</div>
+    <div class="task-meta">
+      <span class="task-tag">数据</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">亲密度面板</div>
+    <div class="task-desc">主应用显示等级/积分/进度条/连续登录天数/下一级距离</div>
+    <div class="task-meta">
+      <span class="task-tag">UI</span>
+      <span class="task-file">web/pet-page.js + web/style.css</span>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ============ 模块6 ============ -->
+<div class="module">
+<div class="module-header">
+  <div class="module-title"><span class="module-icon">🌐</span>6. 跨设备同步</div>
+  <div class="module-progress">100% 完成</div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">同步服务器</div>
+    <div class="task-desc">Node.js + Express + WebSocket，配对码机制，内存存储</div>
+    <div class="task-meta">
+      <span class="task-tag">后端</span>
+      <span class="task-file">sync-server/server.js</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">配对码绑定</div>
+    <div class="task-desc">设备A生成6位码，设备B输入绑定，无需注册账号</div>
+    <div class="task-meta">
+      <span class="task-tag">核心</span>
+      <span class="task-file">sync-server/server.js + web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">亲密度同步</div>
+    <div class="task-desc">取较大值策略，只增不减，自动推送</div>
+    <div class="task-meta">
+      <span class="task-tag">核心</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">心意传递</div>
+    <div class="task-desc">发送"送心"指令，对方收到happy动作+消息+亲密度+3</div>
+    <div class="task-meta">
+      <span class="task-tag">互动</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">聊天指令拦截</div>
+    <div class="task-desc">配对/加入/送心/同步状态/解绑 指令在聊天框输入直接执行</div>
+    <div class="task-meta">
+      <span class="task-tag">交互</span>
+      <span class="task-file">web/pet.html</span>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ============ 模块7 ============ -->
+<div class="module">
+<div class="module-header">
+  <div class="module-title"><span class="module-icon">📦</span>7. 打包分发</div>
+  <div class="module-progress">100% 完成</div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">Electron 打包配置</div>
+    <div class="task-desc">electron-builder，portable单文件，Windows x64，产品名EchoPet</div>
+    <div class="task-meta">
+      <span class="task-tag">构建</span>
+      <span class="task-file">pet-standalone/package.json</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">应用图标</div>
+    <div class="task-desc">桌宠头像转换为ICO（6种尺寸16~256px），嵌入exe</div>
+    <div class="task-meta">
+      <span class="task-tag">视觉</span>
+      <span class="task-file">pet-standalone/build/icon.ico</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">资源文件打包</div>
+    <div class="task-desc">assets目录通过extraResources打包进exe，运行时正确加载精灵图</div>
+    <div class="task-meta">
+      <span class="task-tag">构建</span>
+      <span class="task-file">pet-standalone/package.json</span>
+    </div>
+  </div>
+</div>
+
+<div class="task">
+  <div class="task-check done">✓</div>
+  <div class="task-content">
+    <div class="task-name">绿色免安装</div>
+    <div class="task-desc">portable模式，单文件exe，双击即用，无需安装</div>
+    <div class="task-meta">
+      <span class="task-tag">分发</span>
+      <span class="task-file">pet-standalone/dist/EchoPet.exe</span>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ============ 测试验证 ============ -->
+<div class="module">
+<div class="module-header">
+  <div class="module-title"><span class="module-icon">✅</span>测试验证</div>
+  <div class="module-progress">全部通过</div>
+</div>
+
+<div class="test-section">
+<div class="test-item">
+  <span>窗口透明背景（无黑色背景）</span>
+  <span class="test-result">通过</span>
+</div>
+<div class="test-item">
+  <span>拖拽移动 + 位置记忆（重启恢复）</span>
+  <span class="test-result">通过</span>
+</div>
+<div class="test-item">
+  <span>11个精灵图动作正常播放</span>
+  <span class="test-result">通过</span>
+</div>
+<div class="test-item">
+  <span>点击唤醒 → 伸懒腰 → 待机 → 自动回睡眠</span>
+  <span class="test-result">通过</span>
+</div>
+<div class="test-item">
+  <span>聊天对话 + 情绪联动动作</span>
+  <span class="test-result">通过</span>
+</div>
+<div class="test-item">
+  <span>久坐/喝水提醒（模拟超时）</span>
+  <span class="test-result">通过</span>
+</div>
+<div class="test-item">
+  <span>4类天气提醒（模拟极端天气）</span>
+  <span class="test-result">通过</span>
+</div>
+<div class="test-item">
+  <span>亲密度增加 + 升级庆祝</span>
+  <span class="test-result">通过</span>
+</div>
+<div class="test-item">
+  <span>互动动画特效（粒子/弹跳/旋转等）</span>
+  <span class="test-result">通过</span>
+</div>
+<div class="test-item">
+  <span>主窗口 ↔ 桌宠窗口 双向动作同步</span>
+  <span class="test-result">通过</span>
+</div>
+<div class="test-item">
+  <span>打包后 exe 全部功能正常</span>
+  <span class="test-result">通过</span>
+</div>
+<div class="test-item">
+  <span>跨设备配对 + 心意传递 + 亲密度同步</span>
+  <span class="test-result">通过</span>
+</div>
+</div>
+</div>
+
+<!-- ============ 关键文件索引 ============ -->
+<div class="module">
+<div class="module-header">
+  <div class="module-title"><span class="module-icon">📁</span>关键文件索引</div>
+  <div class="module-progress">12个文件</div>
+</div>
+
+<table>
+<tr><th>文件</th><th>职责</th><th>行数(约)</th></tr>
+<tr><td><code>pet-standalone/main.js</code></td><td>独立桌宠主进程：窗口管理+位置记忆+IPC</td><td>~280</td></tr>
+<tr><td><code>pet-standalone/preload.js</code></td><td>独立桌宠进程间通信桥</td><td>~30</td></tr>
+<tr><td><code>pet-standalone/start.js</code></td><td>开发启动脚本</td><td>~40</td></tr>
+<tr><td><code>pet-standalone/package.json</code></td><td>打包配置（electron-builder）</td><td>~60</td></tr>
+<tr><td><code>electron-app/main.js</code></td><td>主应用主进程：主窗口+桌宠窗口+IPC</td><td>~430</td></tr>
+<tr><td><code>electron-app/preload.js</code></td><td>主应用进程间通信桥</td><td>~30</td></tr>
+<tr><td><code>web/pet.html</code></td><td>桌宠页面：动作系统+提醒+天气+亲密度+同步</td><td>~1200</td></tr>
+<tr><td><code>web/pet-page.js</code></td><td>主应用桌宠页面：精灵图+面板+动画</td><td>~350</td></tr>
+<tr><td><code>web/style.css</code></td><td>全应用样式：莫兰迪配色+动画特效</td><td>~1200</td></tr>
+<tr><td><code>index.html</code></td><td>主应用页面结构</td><td>~450</td></tr>
+<tr><td><code>sync-server/server.js</code></td><td>跨设备同步服务器</td><td>~120</td></tr>
+<tr><td><code>server.py</code></td><td>后端API服务器（LLM/TTS/记忆）</td><td>~350</td></tr>
+</table>
+</div>
+
+</div>
+</body>
+</html>

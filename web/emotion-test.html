@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Face Mesh 情绪识别测试</title>
+  <style>
+    body { font-family: sans-serif; background:#1a1a2a; color:#eee; margin:0; padding:20px; }
+    h1 { font-size:18px; margin:0 0 12px; color:#c4a882; }
+    .bar-row { display:flex; align-items:center; gap:8px; margin:6px 0; }
+    .bar-label { width:60px; font-size:13px; text-align:right; }
+    .bar-bg { flex:1; height:18px; background:#2a2a3a; border-radius:4px; overflow:hidden; }
+    .bar-fill { height:100%; transition: width .15s ease-out; }
+    .bar-pct { width:44px; font-size:12px; color:#aaa; text-align:right; font-variant-numeric:tabular-nums; }
+    #dominant { text-align:center; padding:12px; margin:12px 0; background:#252535; border-radius:8px; font-size:22px; font-weight:600; }
+    #dominant small { font-size:12px; color:#888; display:block; margin-top:4px; }
+    button { background:#3a3a55; color:#fff; border:none; padding:8px 14px; border-radius:6px; margin:4px; cursor:pointer; }
+    button:hover { background:#4a4a65; }
+    button.primary { background:#5a7aa0; }
+    button.warn { background:#aa5a5a; }
+    #calib { text-align:center; padding:10px; background:#3a2a2a; border-radius:6px; display:none; margin:10px 0; }
+    #status { font-size:12px; color:#888; margin-top:10px; }
+    #video { position:fixed; right:20px; bottom:20px; width:200px; height:150px; border:1px solid #444; border-radius:6px; transform:scaleX(-1); }
+    .container { max-width:560px; }
+    .instr { font-size:13px; color:#aaa; background:#252535; padding:10px; border-radius:6px; margin-bottom:10px; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>🎭 Face Mesh 面部情绪识别测试（方案 A）</h1>
+
+  <div class="instr">
+    请依次做出以下 5 种表情各 3~5 秒：<br>
+    ① 中性（放松看镜头） ② 微笑/开心 ③ 惊讶（嘴睁大、抬眉）<br>
+    ④ 悲伤（嘴角下垂、眼微闭） ⑤ 愤怒（皱眉、压低眉）<br>
+    做完按"开始记录"按钮采样每种表情的 Top 3 输出，最后生成准确率表。
+  </div>
+
+  <div>
+    <button class="primary" onclick="startFace()">▶ 启动检测</button>
+    <button onclick="stopFace()">■ 停止</button>
+    <button onclick="calibrate()">📏 校准中性</button>
+    <button onclick="resetCalib()">↺ 重置校准</button>
+    <button onclick="takeSample()">📸 采样当前表情</button>
+    <button class="warn" onclick="showReport()">📊 生成准确率报告</button>
+    <button onclick="FaceMeshModule.toggleDebugPanel()">🔧 调试面板</button>
+  </div>
+
+  <div id="dominant">—<small>等待启动...</small></div>
+
+  <div id="bars"></div>
+
+  <div id="calib">⏳ 校准中：请保持中性表情 <span id="calib-count">0</span>/30</div>
+  <div id="status"></div>
+
+  <h3 style="margin-top:20px;">📋 采样记录</h3>
+  <table id="samples" style="width:100%;font-size:12px;border-collapse:collapse;">
+    <thead><tr><th>时间</th><th>主导</th><th>置信度</th><th>happy</th><th>sad</th><th>angry</th><th>surprised</th><th>neutral</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<video id="video" autoplay playsinline muted></video>
+
+<script src="/web/face-mesh-blendshapes.js?v=2"></script>
+<script>
+const LABELS = {
+  happy: '开心', sad: '悲伤', angry: '愤怒', surprised: '惊讶',
+  fear: '恐惧', disgust: '厌恶', contempt: '轻蔑', neutral: '中性'
+};
+const COLORS = {
+  happy:'#ffcc66',sad:'#6699cc',angry:'#ff6666',surprised:'#ffaa33',
+  fear:'#9966cc',disgust:'#66aa66',contempt:'#cc6699',neutral:'#888888'
+};
+const EMOTIONS = ['happy','sad','angry','surprised','fear','disgust','contempt','neutral'];
+const EXPECTED = ['neutral','happy','surprised','sad','angry']; // 测试时依次展示
+
+let samples = [];
+let emoBars = {};
+let lastLogTime = 0;
+let currentActualEmotion = null; // 临时标注
+
+// 渲染进度条
+function renderBars() {
+  const host = document.getElementById('bars');
+  if (host.children.length) return;
+  EMOTIONS.forEach(e => {
+    const row = document.createElement('div');
+    row.className = 'bar-row';
+    row.innerHTML = `<span class="bar-label" style="color:${COLORS[e]}">${LABELS[e]}</span>
+      <div class="bar-bg"><div class="bar-fill" style="background:${COLORS[e]};width:0%"></div></div>
+      <span class="bar-pct">0%</span>`;
+    host.appendChild(row);
+    emoBars[e] = { fill: row.querySelector('.bar-fill'), label: row.querySelector('.bar-pct') };
+  });
+}
+
+async function startFace() {
+  renderBars();
+  document.getElementById('dominant').innerHTML = '⏳ 正在启动...<small>加载 MediaPipe + 请求摄像头</small>';
+  // 启动摄像头预览
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video:{ width:320, height:240 } });
+    document.getElementById('video').srcObject = stream;
+  } catch(e) {
+    console.warn('Camera preview denied:', e);
+  }
+  const ok = await FaceMeshModule.start();
+  if (ok) {
+    FaceMeshModule.onEmotionUpdate(onEmo);
+    FaceMeshModule.onMoodChange((mood, conf) => {
+      document.getElementById('dominant').innerHTML =
+        `${LABELS[mood] || mood}<small>置信度 ${(conf*100).toFixed(1)}% | 当前"实际表情"(请在控制台输入): ${currentActualEmotion || '(未标注)'}</small>`;
+    });
+    document.getElementById('status').textContent = '✅ 检测已启动（' + (FaceMeshModule.isCalibrated()?'已校准':'未校准') + '）';
+  } else {
+    document.getElementById('dominant').innerHTML = '❌ 启动失败';
+    document.getElementById('status').textContent = '请检查摄像头权限 / 浏览器控制台报错';
+  }
+}
+
+function stopFace() {
+  FaceMeshModule.stop();
+  document.getElementById('status').textContent = '■ 已停止';
+}
+
+function calibrate() {
+  document.getElementById('calib').style.display = 'block';
+  let n = 0;
+  const t = setInterval(() => {
+    n++;
+    document.getElementById('calib-count').textContent = n;
+    if (n >= 30) {
+      clearInterval(t);
+      document.getElementById('calib').style.display = 'none';
+    }
+  }, 100);
+  FaceMeshModule.startCalibration();
+  // 30 帧后自动结束
+  setTimeout(() => {
+    console.log('[Calib] done, calibrated:', FaceMeshModule.isCalibrated());
+  }, 3500);
+}
+
+function resetCalib() {
+  FaceMeshModule.resetCalibration();
+  document.getElementById('status').textContent = '校准已重置';
+}
+
+function onEmo(payload) {
+  if (!payload) return;
+  EMOTIONS.forEach(e => {
+    const v = Math.max(0, Math.min(1, payload[e] || 0));
+    emoBars[e].fill.style.width = (v * 100).toFixed(1) + '%';
+    emoBars[e].label.textContent = (v * 100).toFixed(0) + '%';
+  });
+  // 限频日志（每 2s 打一条）
+  const now = Date.now();
+  if (now - lastLogTime > 2000) {
+    lastLogTime = now;
+    const st = FaceMeshModule.getStatus();
+    console.log('[Face] mood=' + st.mood + ' conf=' + st.confidence.toFixed(2) +
+      ' face=' + st.facePresent + ' emotions=' + JSON.stringify(
+        EMOTIONS.map(e => e + ':' + ((payload[e]||0)*100).toFixed(0)).join(',')));
+  }
+}
+
+// 键盘快捷键：按 1~5 标注当前"实际表情"（用户配合输入）
+// 1=neutral 2=happy 3=surprised 4=sad 5=angry
+const KEY_MAP = { '1':'neutral','2':'happy','3':'surprised','4':'sad','5':'angry' };
+document.addEventListener('keydown', (e) => {
+  if (KEY_MAP[e.key]) {
+    currentActualEmotion = KEY_MAP[e.key];
+    document.getElementById('status').textContent = '📌 标注当前实际表情为：' + LABELS[currentActualEmotion];
+    console.log('[Label] actual=' + currentActualEmotion);
+  }
+});
+
+function takeSample() {
+  const st = FaceMeshModule.getStatus();
+  if (!st.facePresent) { alert('⚠️ 未检测到人脸！'); return; }
+  const row = [
+    new Date().toLocaleTimeString(),
+    LABELS[st.mood] || st.mood,
+    (st.confidence*100).toFixed(0) + '%',
+    ...EMOTIONS.slice(0,7).map(e => ((st.emotions[e]||0)*100).toFixed(0) + '%'),
+  ];
+  samples.push({ time:row[0], mood:st.mood, conf:st.confidence, emotions:{...st.emotions}, actual:currentActualEmotion });
+  const tbody = document.querySelector('#samples tbody');
+  const tr = document.createElement('tr');
+  tr.innerHTML = row.map((v,i)=>`<td>${v}</td>`).join('') + `<td style="color:${currentActualEmotion?'#4a4':'#888'}">${currentActualEmotion ? LABELS[currentActualEmotion] : '(请先按1-5标注)'}</td>`;
+  tbody.appendChild(tr);
+  console.log('[Sample] n=' + samples.length + ' mood=' + st.mood + ' actual=' + currentActualEmotion);
+}
+
+function showReport() {
+  // 按 actual 分组，统计 mood == actual 的比例
+  const groups = {};
+  samples.forEach(s => {
+    if (!s.actual) return;
+    (groups[s.actual] = groups[s.actual] || []).push(s);
+  });
+  const lines = ['=== Face Mesh 准确率报告 ===\n'];
+  let totalCorrect = 0, totalLabeled = 0;
+  Object.entries(groups).forEach(([actual, arr]) => {
+    let correct = 0;
+    const confusion = {}; // 这个 actual 被误判成啥
+    arr.forEach(s => {
+      if (s.mood === actual) correct++;
+      confusion[s.mood] = (confusion[s.mood]||0)+1;
+    });
+    const acc = arr.length ? correct/arr.length*100 : 0;
+    totalCorrect += correct;
+    totalLabeled += arr.length;
+    lines.push(`${LABELS[actual]}(${actual}) — ${arr.length} 样本 — 准确率 ${acc.toFixed(1)}%`);
+    lines.push(`   分布: ${Object.entries(confusion).map(([k,v]) => LABELS[k]+':'+v).join(', ')}`);
+  });
+  const overall = totalLabeled ? totalCorrect/totalLabeled*100 : 0;
+  lines.push(`\n总准确率: ${totalCorrect}/${totalLabeled} = ${overall.toFixed(1)}%`);
+  lines.push('（注：未校准模式下准确率会偏低；校准后通常提升 10~25%）');
+  const txt = lines.join('\n');
+  console.log(txt);
+  alert(txt);
+  // 自动复制到剪贴板
+  navigator.clipboard?.writeText(txt).catch(()=>{});
+}
+
+window.addEventListener('beforeunload', () => { try { FaceMeshModule.stop(); } catch(e){} });
+console.log('Test page ready. API:', Object.keys(FaceMeshModule || {}));
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "format": "echo-action/v1",
+  "name": "salute",
+  "label": "敬礼",
+  "description": "右手抬起至眉边行礼",
+  "duration": 1.6,
+  "priority": 2,
+  "source": "chat-keyword",
+  "keywords": ["敬礼", "salute"],
+  "transition": { "transIn": 0.2, "transOut": 0.25, "ease": "snappy", "layerDelay": 0.6 },
+  "bones": {
+    "rightArm": {
+      "z": { "raise": 0.70, "at": 0.2, "hold": 1.1, "release": 0.3, "ease": "snappy" },
+      "x": { "raise": 0.15, "at": 0.2, "hold": 1.1, "release": 0.3, "ease": "snappy" },
+      "y": { "raise": 0.40, "at": 0.2, "hold": 1.1, "release": 0.3, "ease": "snappy" }
+    },
+    "rightForeArm": {
+      "y": { "raise": 1.1, "at": 0.2, "hold": 1.1, "release": 0.3, "ease": "snappy" }
+    },
+    "head": {
+      "z": { "raise": -0.05, "at": 0.2, "hold": 1.1, "release": 0.3, "ease": "ease" }
+    }
+  }
+}

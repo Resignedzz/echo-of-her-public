@@ -1,0 +1,31 @@
+{
+  "format": "echo-action/v1",
+  "name": "heart",
+  "label": "比心",
+  "description": "双手抬到胸前，指尖相触比出爱心",
+  "duration": 2.0,
+  "priority": 2,
+  "source": "chat-keyword",
+  "keywords": ["比心", "爱心", "love", "比个心"],
+  "moods": ["happy", "affectionate"],
+  "transition": { "transIn": 0.3, "transOut": 0.4, "ease": "spring", "layerDelay": 0.8 },
+  "bones": {
+    "rightArm": {
+      "z": { "raise": 0.55, "at": 0.3, "hold": 1.4, "release": 0.3, "ease": "spring" },
+      "x": { "raise": 0.30, "at": 0.3, "hold": 1.4, "release": 0.3, "ease": "spring" }
+    },
+    "rightForeArm": {
+      "y": { "raise": 1.0, "at": 0.3, "hold": 1.4, "release": 0.3, "ease": "spring" }
+    },
+    "leftArm": {
+      "z": { "raise": -0.55, "at": 0.3, "hold": 1.4, "release": 0.3, "ease": "spring" },
+      "x": { "raise": 0.30, "at": 0.3, "hold": 1.4, "release": 0.3, "ease": "spring" }
+    },
+    "leftForeArm": {
+      "y": { "raise": -1.0, "at": 0.3, "hold": 1.4, "release": 0.3, "ease": "spring" }
+    },
+    "head": {
+      "z": { "raise": 0.08, "at": 0.3, "hold": 1.4, "release": 0.3, "ease": "ease" }
+    }
+  }
+}

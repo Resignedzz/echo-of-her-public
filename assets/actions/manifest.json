@@ -1,0 +1,14 @@
+{
+  "format": "echo-action/v1",
+  "actions": [
+    "bow",
+    "cover_mouth",
+    "droop",
+    "heart",
+    "hug",
+    "point",
+    "salute",
+    "shrug",
+    "tilt_head"
+  ]
+}

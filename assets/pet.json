@@ -1,0 +1,39 @@
+{
+  "name": "小左",
+  "version": "1.0.0",
+  "spritesheet": "assets/pet-spritesheet.png",
+  "cellSize": { "width": 192, "height": 208 },
+  "columns": 4,
+  "animations": {
+    "idle":    { "row": 0, "frames": 4, "fps": 6,   "loop": true  },
+    "running": { "row": 1, "frames": 4, "fps": 10,  "loop": true  },
+    "wave":    { "row": 2, "frames": 4, "fps": 8,   "loop": false },
+    "jump":    { "row": 3, "frames": 3, "fps": 6,   "loop": false },
+    "sleep":   { "row": 4, "frames": 3, "fps": 3,   "loop": true  },
+    "think":   { "row": 5, "frames": 3, "fps": 4,   "loop": false },
+    "shy":     { "row": 6, "frames": 3, "fps": 5,   "loop": false },
+    "greet":   { "row": 7, "frames": 4, "fps": 8,   "loop": false }
+  },
+  "behavior": {
+    "maxIconScale": 1.2,
+    "idleRandomActions": ["wave", "jump", "sit", "nod"],
+    "idleInterval": { "min": 12, "max": 22 },
+    "sleepHours": { "start": 23, "end": 7 },
+    "morningGreet": true,
+    "mouseFollow": false,
+    "statusIndicator": true
+  },
+  "status": {
+    "listen": { "icon": "🎤", "color": "#6bd4a0", "pulse": true },
+    "think":  { "icon": "💭", "color": "#c4a882", "pulse": true },
+    "speak":  { "icon": "🔊", "color": "#d4a06b", "pulse": false },
+    "idle":   { "icon": "💚", "color": "transparent", "pulse": false },
+    "error":  { "icon": "⚠️", "color": "#ff8899", "pulse": true }
+  },
+  "panel": {
+    "maxHeight": 180,
+    "fontSize": 12,
+    "bubbleColor": "rgba(26,21,32,0.92)",
+    "accentColor": "rgba(196,168,130,0.15)"
+  }
+}

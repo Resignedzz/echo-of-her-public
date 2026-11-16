@@ -1,0 +1,24 @@
+{
+  "format": "echo-action/v1",
+  "name": "point",
+  "label": "指向",
+  "description": "右臂向前抬起指向某个方向",
+  "duration": 1.7,
+  "priority": 3,
+  "source": "chat-keyword",
+  "keywords": ["你看", "瞧", "那边", "那边看", "point"],
+  "moods": [],
+  "transition": { "transIn": 0.3, "transOut": 0.35, "ease": "snappy", "layerDelay": 0.7 },
+  "bones": {
+    "rightArm": {
+      "z": { "raise": 0.70, "at": 0.4, "hold": 0.7, "release": 0.45, "ease": "snappy" },
+      "x": { "raise": 0.60, "at": 0.4, "hold": 0.7, "release": 0.45, "ease": "snappy" }
+    },
+    "rightForeArm": {
+      "y": { "raise": 0.50, "at": 0.4, "hold": 0.7, "release": 0.45, "ease": "ease" }
+    },
+    "head": {
+      "y": { "raise": 0.12, "at": 0.4, "hold": 0.7, "release": 0.45, "ease": "ease" }
+    }
+  }
+}

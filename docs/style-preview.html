@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Echo of Her — 自然治愈风格预览</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;600&display=swap');
+
+:root {
+  /* 莫兰迪色板 — 低饱和灰调，柔和朦胧 */
+  --bg: #e8e4de;
+  --bg-elevated: #f2efe9;
+  --bg-surface: #ddd9d2;
+  --bg-hover: #d4d0c8;
+  --bg-active: #c9c4bb;
+
+  --text-primary: #4a4642;
+  --text-secondary: #7d7872;
+  --text-tertiary: #a8a299;
+
+  --accent: #8b9a8e;
+  --accent-light: #9baa9f;
+  --accent-dim: rgba(139,154,142,0.12);
+  --accent-glow: rgba(139,154,142,0.15);
+  --accent-border: rgba(139,154,142,0.22);
+
+  --warm: #b8a895;
+  --warm-dim: rgba(184,168,149,0.12);
+
+  --success: #8ba896;
+  --warning: #c4b090;
+  --danger: #be9b94;
+
+  --border: rgba(74,70,66,0.07);
+  --border-hover: rgba(74,70,66,0.12);
+
+  --sidebar-w: 200px;
+  --sidebar-collapsed: 56px;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+
+  --shadow-sm: 0 1px 3px rgba(74,70,66,0.05);
+  --shadow: 0 2px 12px rgba(74,70,66,0.07);
+  --shadow-lg: 0 8px 28px rgba(74,70,66,0.09);
+
+  --ease: cubic-bezier(0.16,1,0.3,1);
+  --duration: 0.25s;
+}
+
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: 'Noto Sans SC', -apple-system, sans-serif;
+  height: 100vh; overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  font-weight: 400; line-height: 1.5;
+}
+
+/* 背景纹理 */
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background: radial-gradient(ellipse at 20% 0%, rgba(122,155,110,0.04), transparent 50%),
+              radial-gradient(ellipse at 80% 100%, rgba(196,168,130,0.03), transparent 50%);
+}
+
+#app {
+  display: flex; height: 100vh; position: relative; z-index: 1;
+}
+
+/* ═══ 侧边栏 ═══ */
+#sidebar {
+  width: var(--sidebar-w);
+  background: var(--bg-elevated);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  transition: width var(--duration) var(--ease);
+  flex-shrink: 0;
+  position: relative;
+}
+#sidebar.collapsed { width: var(--sidebar-collapsed); }
+
+.sidebar-header {
+  padding: 20px 16px 12px;
+  display: flex; align-items: center; gap: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.sidebar-header .logo {
+  width: 32px; height: 32px; border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, var(--accent), var(--accent-light));
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 1rem; flex-shrink: 0;
+  box-shadow: 0 2px 8px var(--accent-glow);
+}
+.sidebar-header .logo-text {
+  font-weight: 600; font-size: 0.9rem; color: var(--text-primary);
+  white-space: nowrap; overflow: hidden;
+  transition: opacity var(--duration) var(--ease);
+}
+#sidebar.collapsed .sidebar-header .logo-text { opacity: 0; width: 0; }
+
+.sidebar-toggle {
+  position: absolute; right: -12px; top: 24px;
+  width: 24px; height: 24px; border-radius: 50%;
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; z-index: 10;
+  font-size: 10px; color: var(--text-tertiary);
+  transition: all var(--duration) var(--ease);
+  box-shadow: var(--shadow-sm);
+}
+.sidebar-toggle:hover { background: var(--bg-hover); color: var(--accent); }
+
+.sidebar-nav {
+  flex: 1; padding: 12px 8px;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.nav-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px; border-radius: var(--radius-sm);
+  background: transparent; border: none; cursor: pointer;
+  color: var(--text-secondary); font-size: 0.85rem; font-family: inherit;
+  transition: all var(--duration) var(--ease);
+  text-align: left; position: relative;
+}
+.nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+.nav-item.active {
+  background: var(--accent-dim); color: var(--accent);
+  font-weight: 500;
+}
+.nav-item.active::before {
+  content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  width: 3px; height: 20px; border-radius: 3px;
+  background: var(--accent);
+}
+.nav-item .nav-icon { font-size: 1.1rem; flex-shrink: 0; width: 24px; text-align: center; }
+.nav-item .nav-label {
+  white-space: nowrap; overflow: hidden;
+  transition: opacity var(--duration) var(--ease);
+}
+#sidebar.collapsed .nav-item .nav-label { opacity: 0; width: 0; }
+#sidebar.collapsed .nav-item { justify-content: center; padding: 10px; }
+#sidebar.collapsed .nav-item .nav-icon { width: auto; }
+
+.sidebar-bottom {
+  padding: 8px; border-top: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 4px;
+}
+
+/* ═══ 主内容区 ═══ */
+#main {
+  flex: 1; display: flex; flex-direction: column;
+  background: var(--bg); overflow: hidden;
+}
+
+/* 窗口栏 */
+#window-bar {
+  display: flex; align-items: center; justify-content: flex-end;
+  padding: 8px 12px; height: 40px; flex-shrink: 0;
+}
+#window-bar .win-btns { display: flex; gap: 4px; }
+.win-btn {
+  width: 28px; height: 28px; border-radius: var(--radius-sm);
+  border: none; background: transparent; cursor: pointer;
+  color: var(--text-tertiary); font-size: 0.8rem;
+  transition: all var(--duration) var(--ease);
+}
+.win-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+/* 页面容器 */
+.pages { flex: 1; position: relative; overflow: hidden; }
+.page {
+  position: absolute; inset: 0; display: none;
+  flex-direction: column; padding: 0 24px 16px;
+}
+.page.active { display: flex; }
+
+.page-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 0 16px; flex-shrink: 0;
+}
+.page-header h1 {
+  font-size: 1.2rem; font-weight: 600; color: var(--text-primary);
+}
+
+/* ═══ 对话页 ═══ */
+.chat-layout {
+  flex: 1; display: flex; flex-direction: column; gap: 12px;
+  min-height: 0;
+}
+
+.chat-3d-panel {
+  height: 200px; border-radius: var(--radius-lg);
+  background: linear-gradient(160deg, var(--bg-elevated), var(--bg-surface));
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  display: flex; align-items: center; justify-content: center;
+  position: relative; overflow: hidden; flex-shrink: 0;
+  transition: height var(--duration) var(--ease);
+}
+.chat-3d-panel.collapsed { height: 40px; }
+.chat-3d-panel .scene-placeholder {
+  text-align: center; color: var(--text-tertiary);
+}
+.chat-3d-panel .scene-placeholder .icon { font-size: 3rem; margin-bottom: 8px; }
+.chat-3d-panel .collapse-btn {
+  position: absolute; top: 8px; right: 8px;
+  width: 28px; height: 28px; border-radius: 50%;
+  background: var(--bg-hover); border: 1px solid var(--border);
+  cursor: pointer; color: var(--text-tertiary);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 0.8rem;
+}
+
+.chat-messages {
+  flex: 1; overflow-y: auto; padding: 12px 0;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.msg {
+  max-width: 80%; padding: 10px 14px; border-radius: var(--radius);
+  font-size: 0.85rem; line-height: 1.6;
+  animation: msgIn 0.3s var(--ease);
+}
+@keyframes msgIn { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
+.msg.user {
+  align-self: flex-end;
+  background: var(--accent); color: #fff;
+  border-bottom-right-radius: 4px;
+}
+.msg.bot {
+  align-self: flex-start;
+  background: var(--bg-elevated); color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-bottom-left-radius: 4px;
+}
+
+.chat-input-bar {
+  display: flex; gap: 8px; align-items: center;
+  padding: 10px 14px; border-radius: var(--radius-lg);
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm); flex-shrink: 0;
+}
+.chat-input-bar input {
+  flex: 1; border: none; background: transparent; outline: none;
+  font-size: 0.85rem; font-family: inherit; color: var(--text-primary);
+}
+.chat-input-bar input::placeholder { color: var(--text-tertiary); }
+.chat-input-bar .icon-btn {
+  width: 32px; height: 32px; border-radius: var(--radius-sm);
+  border: none; background: transparent; cursor: pointer;
+  font-size: 1rem; color: var(--text-tertiary);
+  display: flex; align-items: center; justify-content: center;
+  transition: all var(--duration) var(--ease);
+}
+.chat-input-bar .icon-btn:hover { background: var(--bg-hover); color: var(--accent); }
+.chat-input-bar .send-btn {
+  width: 32px; height: 32px; border-radius: 50%; border: none;
+  background: var(--accent); color: #fff; cursor: pointer;
+  font-size: 0.9rem; display: flex; align-items: center; justify-content: center;
+  transition: all var(--duration) var(--ease);
+}
+.chat-input-bar .send-btn:hover { background: var(--accent-light); transform: scale(1.05); }
+
+/* ═══ 记忆页 ═══ */
+.memory-stats {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+  margin-bottom: 16px;
+}
+.stat-card {
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 16px; text-align: center;
+  box-shadow: var(--shadow-sm);
+}
+.stat-card .stat-value {
+  font-size: 1.6rem; font-weight: 600; color: var(--accent);
+}
+.stat-card .stat-label {
+  font-size: 0.75rem; color: var(--text-tertiary); margin-top: 4px;
+}
+
+.memory-toolbar {
+  display: flex; gap: 8px; margin-bottom: 12px;
+}
+.memory-toolbar input {
+  flex: 1; padding: 8px 12px; border-radius: var(--radius-sm);
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  font-size: 0.82rem; color: var(--text-primary); outline: none; font-family: inherit;
+}
+.memory-toolbar input:focus { border-color: var(--accent-border); }
+
+.filter-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.filter-tag {
+  padding: 4px 10px; border-radius: var(--radius-full);
+  background: var(--bg-surface); border: 1px solid var(--border);
+  font-size: 0.75rem; color: var(--text-secondary); cursor: pointer;
+  transition: all var(--duration) var(--ease);
+}
+.filter-tag:hover { background: var(--bg-hover); }
+.filter-tag.active {
+  background: var(--accent-dim); color: var(--accent);
+  border-color: var(--accent-border); font-weight: 500;
+}
+
+.memory-list {
+  flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+}
+.memory-item {
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 12px 14px;
+  display: flex; align-items: flex-start; gap: 10px;
+  transition: all var(--duration) var(--ease);
+}
+.memory-item:hover { box-shadow: var(--shadow-sm); border-color: var(--border-hover); }
+.memory-item .mem-icon { font-size: 1rem; flex-shrink: 0; }
+.memory-item .mem-content { flex: 1; }
+.memory-item .mem-text { font-size: 0.82rem; color: var(--text-primary); }
+.memory-item .mem-meta { font-size: 0.7rem; color: var(--text-tertiary); margin-top: 4px; }
+
+/* ═══ 人格页 ═══ */
+.persona-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+  flex: 1; overflow-y: auto;
+}
+.persona-card {
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); padding: 20px;
+  box-shadow: var(--shadow-sm);
+}
+.persona-card h3 {
+  font-size: 0.9rem; font-weight: 600; color: var(--accent);
+  margin-bottom: 12px; display: flex; align-items: center; gap: 6px;
+}
+.persona-info-row {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 0; border-bottom: 1px solid var(--border);
+}
+.persona-info-row:last-child { border-bottom: none; }
+.persona-info-row .info-label { font-size: 0.8rem; color: var(--text-tertiary); }
+.persona-info-row .info-value { font-size: 0.82rem; color: var(--text-primary); font-weight: 500; }
+
+/* ═══ 设置页 ═══ */
+.settings-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+  flex: 1; overflow-y: auto;
+}
+.settings-card {
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); padding: 20px;
+  box-shadow: var(--shadow-sm);
+}
+.settings-card h3 {
+  font-size: 0.9rem; font-weight: 600; color: var(--accent);
+  margin-bottom: 14px;
+}
+.setting-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 0; gap: 12px;
+}
+.setting-row label { font-size: 0.82rem; color: var(--text-secondary); flex-shrink: 0; }
+.setting-row select, .setting-row input[type="text"], .setting-row input[type="password"] {
+  flex: 1; padding: 6px 10px; border-radius: var(--radius-sm);
+  background: var(--bg-surface); border: 1px solid var(--border);
+  font-size: 0.8rem; color: var(--text-primary); outline: none; font-family: inherit;
+  transition: border-color var(--duration) var(--ease);
+}
+.setting-row select:focus, .setting-row input:focus { border-color: var(--accent-border); }
+
+.action-btn {
+  padding: 8px 16px; border-radius: var(--radius-sm);
+  background: var(--accent-dim); border: 1px solid var(--accent-border);
+  color: var(--accent); font-size: 0.8rem; font-family: inherit; font-weight: 500;
+  cursor: pointer; transition: all var(--duration) var(--ease);
+}
+.action-btn:hover { background: var(--accent); color: #fff; }
+
+.toggle {
+  position: relative; width: 36px; height: 20px;
+  display: inline-block;
+}
+.toggle input { opacity: 0; width: 0; height: 0; }
+.toggle-slider {
+  position: absolute; inset: 0; border-radius: 20px;
+  background: var(--bg-active); cursor: pointer;
+  transition: var(--duration);
+}
+.toggle-slider::before {
+  content: ''; position: absolute; left: 2px; top: 2px;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; transition: var(--duration);
+}
+.toggle input:checked + .toggle-slider { background: var(--accent); }
+.toggle input:checked + .toggle-slider::before { transform: translateX(16px); }
+
+/* ═══ 色板展示 ═══ */
+.palette {
+  display: flex; gap: 8px; margin-top: 8px;
+}
+.palette .swatch {
+  width: 40px; height: 40px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); cursor: pointer;
+  position: relative; transition: transform var(--duration) var(--ease);
+}
+.palette .swatch:hover { transform: scale(1.1); }
+.palette .swatch::after {
+  content: attr(data-name); position: absolute; bottom: -16px; left: 50%; transform: translateX(-50%);
+  font-size: 0.6rem; color: var(--text-tertiary); white-space: nowrap;
+}
+
+/* ═══ 页面切换 ═══ */
+.page-nav { display: flex; gap: 8px; margin-bottom: 16px; }
+.page-nav button {
+  padding: 6px 14px; border-radius: var(--radius-full);
+  background: var(--bg-surface); border: 1px solid var(--border);
+  font-size: 0.78rem; color: var(--text-secondary); cursor: pointer;
+  font-family: inherit; transition: all var(--duration) var(--ease);
+}
+.page-nav button.active {
+  background: var(--accent); color: #fff; border-color: var(--accent);
+}
+</style>
+</head>
+<body>
+
+<div id="app">
+  <!-- 侧边栏 -->
+  <nav id="sidebar">
+    <div class="sidebar-header">
+      <div class="logo">🌿</div>
+      <span class="logo-text">Echo of Her</span>
+    </div>
+    <button class="sidebar-toggle" onclick="document.getElementById('sidebar').classList.toggle('collapsed')" title="折叠/展开">◀</button>
+    <div class="sidebar-nav">
+      <button class="nav-item active" data-page="chat" onclick="switchPage('chat')">
+        <span class="nav-icon">💬</span><span class="nav-label">对话</span>
+      </button>
+      <button class="nav-item" data-page="memory" onclick="switchPage('memory')">
+        <span class="nav-icon">🧠</span><span class="nav-label">记忆</span>
+      </button>
+      <button class="nav-item" data-page="persona" onclick="switchPage('persona')">
+        <span class="nav-icon">👤</span><span class="nav-label">人格</span>
+      </button>
+      <button class="nav-item" data-page="settings" onclick="switchPage('settings')">
+        <span class="nav-icon">⚙️</span><span class="nav-label">设置</span>
+      </button>
+    </div>
+    <div class="sidebar-bottom">
+      <button class="nav-item">
+        <span class="nav-icon">🎤</span><span class="nav-label">语音</span>
+      </button>
+      <button class="nav-item">
+        <span class="nav-icon">🚪</span><span class="nav-label">退出</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- 主内容 -->
+  <main id="main">
+    <div id="window-bar">
+      <div class="win-btns">
+        <button class="win-btn">─</button>
+        <button class="win-btn">□</button>
+        <button class="win-btn">✕</button>
+      </div>
+    </div>
+
+    <div class="pages">
+      <!-- 对话页 -->
+      <section id="page-chat" class="page active">
+        <div class="page-header">
+          <h1>对话</h1>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <select style="padding:6px 12px;border-radius:var(--radius-sm);background:var(--bg-elevated);border:1px solid var(--border);font-size:0.78rem;color:var(--text-secondary);outline:none;">
+              <option>晓晓 · 甜美</option>
+              <option>云扬 · 知性</option>
+            </select>
+            <span style="font-size:0.75rem;color:var(--accent);background:var(--accent-dim);padding:3px 10px;border-radius:var(--radius-full);">😊 开心</span>
+          </div>
+        </div>
+        <div class="chat-layout">
+          <div class="chat-3d-panel">
+            <div class="scene-placeholder">
+              <div class="icon">🌿</div>
+              <div>3D 形象面板</div>
+              <div style="font-size:0.75rem;margin-top:4px;">点击折叠/展开</div>
+            </div>
+            <button class="collapse-btn" onclick="this.parentElement.classList.toggle('collapsed')">▾</button>
+          </div>
+          <div class="chat-messages">
+            <div class="msg bot">早安呀～新的一天开始啦！今天也要元气满满哦～ 🌸</div>
+            <div class="msg user">早上好！昨晚睡得不错</div>
+            <div class="msg bot">太好啦～记得吃早餐哦，不吃早饭对胃不好呢 ☀️</div>
+            <div class="msg user">已经吃了，你呢？</div>
+            <div class="msg bot">我是虚拟的嘛，不过看到你吃了我也就满足啦～ 今天有什么计划呀？</div>
+          </div>
+          <div class="chat-input-bar">
+            <input type="text" placeholder="和她说说话..." />
+            <button class="icon-btn" title="语音">🎤</button>
+            <button class="send-btn" title="发送">↑</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 记忆页 -->
+      <section id="page-memory" class="page">
+        <div class="page-header"><h1>🧠 记忆</h1></div>
+        <div class="memory-stats">
+          <div class="stat-card"><div class="stat-value">128</div><div class="stat-label">总记忆</div></div>
+          <div class="stat-card"><div class="stat-value">12</div><div class="stat-label">今日新增</div></div>
+          <div class="stat-card"><div class="stat-value">5</div><div class="stat-label">分类数</div></div>
+        </div>
+        <div class="memory-toolbar">
+          <input type="text" placeholder="搜索记忆..." />
+        </div>
+        <div class="filter-tags">
+          <span class="filter-tag active">全部</span>
+          <span class="filter-tag">身份</span>
+          <span class="filter-tag">偏好</span>
+          <span class="filter-tag">习惯</span>
+          <span class="filter-tag">情感</span>
+          <span class="filter-tag">工作</span>
+        </div>
+        <div class="memory-list">
+          <div class="memory-item">
+            <span class="mem-icon">🍽️</span>
+            <div class="mem-content">
+              <div class="mem-text">用户喜欢吃辣的食物，特别是川菜</div>
+              <div class="mem-meta">偏好 · 2026-08-28</div>
+            </div>
+          </div>
+          <div class="memory-item">
+            <span class="mem-icon">💼</span>
+            <div class="mem-content">
+              <div class="mem-text">在互联网公司做产品经理，经常加班</div>
+              <div class="mem-meta">工作 · 2026-08-27</div>
+            </div>
+          </div>
+          <div class="memory-item">
+            <span class="mem-icon">😴</span>
+            <div class="mem-content">
+              <div class="mem-text">通常 12 点后才睡觉，早上 8 点起床</div>
+              <div class="mem-meta">习惯 · 2026-08-26</div>
+            </div>
+          </div>
+          <div class="memory-item">
+            <span class="mem-icon">💕</span>
+            <div class="mem-content">
+              <div class="mem-text">最近心情不错，工作上得到了认可</div>
+              <div class="mem-meta">情感 · 2026-08-25</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 人格页 -->
+      <section id="page-persona" class="page">
+        <div class="page-header"><h1>👤 人格</h1></div>
+        <div class="persona-grid">
+          <div class="persona-card">
+            <h3>📋 人格档案</h3>
+            <div class="persona-info-row">
+              <span class="info-label">姓名</span><span class="info-value">小左</span>
+            </div>
+            <div class="persona-info-row">
+              <span class="info-label">性格</span><span class="info-value">温柔体贴</span>
+            </div>
+            <div class="persona-info-row">
+              <span class="info-label">语气</span><span class="info-value">活泼可爱</span>
+            </div>
+            <div class="persona-info-row">
+              <span class="info-label">称呼</span><span class="info-value">宝贝</span>
+            </div>
+            <div class="persona-info-row">
+              <span class="info-label">语言</span><span class="info-value">中文</span>
+            </div>
+          </div>
+          <div class="persona-card">
+            <h3>🎭 对话风格</h3>
+            <div class="persona-info-row">
+              <span class="info-label">句式</span><span class="info-value">短句为主，带语气词</span>
+            </div>
+            <div class="persona-info-row">
+              <span class="info-label">表情</span><span class="info-value">频繁使用 emoji</span>
+            </div>
+            <div class="persona-info-row">
+              <span class="info-label">情感</span><span class="info-value">高共情，主动关心</span>
+            </div>
+            <div class="persona-info-row">
+              <span class="info-label">话题</span><span class="info-value">日常生活为主</span>
+            </div>
+          </div>
+          <div class="persona-card" style="grid-column:1/-1;">
+            <h3>📝 Prompt 预览</h3>
+            <pre style="font-size:0.78rem;line-height:1.6;color:var(--text-secondary);background:var(--bg-surface);padding:12px;border-radius:var(--radius-sm);overflow-x:auto;">你是小左，一个温柔体贴的 AI 伴侣。
+你的性格活泼可爱，喜欢用短句和语气词。
+你总是关心用户的情绪和健康，会主动提醒吃饭、喝水、休息。
+你的回复要简洁自然，像朋友聊天一样。</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 设置页 -->
+      <section id="page-settings" class="page">
+        <div class="page-header"><h1>⚙️ 设置</h1></div>
+        <div class="settings-grid">
+          <div class="settings-card">
+            <h3>🤖 LLM 后端</h3>
+            <div class="setting-row">
+              <label>后端</label>
+              <select><option>DeepSeek</option><option>Ollama</option></select>
+            </div>
+            <div class="setting-row">
+              <label>API Key</label>
+              <input type="password" placeholder="sk-..." />
+            </div>
+            <button class="action-btn" style="margin-top:10px;">保存</button>
+          </div>
+          <div class="settings-card">
+            <h3>🔊 语音合成</h3>
+            <div class="setting-row">
+              <label>音色</label>
+              <select><option>晓晓 (温柔女声)</option><option>云希 (沉稳男声)</option></select>
+            </div>
+            <button class="action-btn" style="margin-top:10px;">试听</button>
+          </div>
+          <div class="settings-card">
+            <h3>👁️ 情绪感知</h3>
+            <div class="setting-row">
+              <label>摄像头感知</label>
+              <label class="toggle"><input type="checkbox" checked><span class="toggle-slider"></span></label>
+            </div>
+            <div class="setting-row">
+              <label>检测间隔</label>
+              <select><option>30 秒</option><option>60 秒</option><option>2 分钟</option></select>
+            </div>
+          </div>
+          <div class="settings-card">
+            <h3>🪟 窗口</h3>
+            <div class="setting-row">
+              <label>始终置顶</label>
+              <label class="toggle"><input type="checkbox"><span class="toggle-slider"></span></label>
+            </div>
+            <div class="setting-row">
+              <label>透明度</label>
+              <input type="range" min="50" max="100" value="97" style="flex:1;">
+              <span style="font-size:0.75rem;color:var(--text-tertiary);">97%</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script>
+function switchPage(name) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-item[data-page]').forEach(n => n.classList.remove('active'));
+  document.getElementById('page-' + name).classList.add('active');
+  document.querySelector(`.nav-item[data-page="${name}"]`).classList.add('active');
+}
+
+// 折叠侧边栏时箭头翻转
+const sidebar = document.getElementById('sidebar');
+const toggle = document.querySelector('.sidebar-toggle');
+toggle.addEventListener('click', () => {
+  toggle.textContent = sidebar.classList.contains('collapsed') ? '▶' : '◀';
+});
+</script>
+
+</body>
+</html>

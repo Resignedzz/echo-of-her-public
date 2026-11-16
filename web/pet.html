@@ -1,0 +1,2431 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Echo Pet</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body {
+  width: 100%; height: 100%;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+  font-family: 'Segoe UI', sans-serif;
+}
+#pet-wrap {
+  position: relative;
+  width: 100%; height: 100%;
+  -webkit-app-region: drag;
+  overflow: hidden;
+}
+
+/* Lottie container */
+#pet-stage {
+  position: absolute;
+  bottom: -5px; left: 0;
+  width: 100%; height: 100%;
+  pointer-events: none;
+}
+#pet-stage svg { width: 100% !important; height: 100% !important; }
+/* 点击捕获层: 只覆盖角色本身; 按住移动=拖动窗口(petWin IPC), 原地松开=点击唤醒 */
+#pet-click {
+  -webkit-app-region: no-drag;
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 160px;
+  height: 200px;
+  transform: translateX(-50%);
+  z-index: 5;
+  cursor: pointer;
+}
+#lottie-container {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  z-index: 2;
+}
+/* Fallback image — sprite sheet animation container */
+.pet-sway-wrap {
+  position: absolute;
+  bottom: 0; left: 0;
+  width: 100%; height: 100%;
+  transform-origin: center bottom;
+  z-index: 1;
+}
+#fallback-img {
+  position: absolute;
+  bottom: 0; left: 0;
+  width: 100%; height: 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  transform-origin: center bottom;
+}
+
+/* Expressions overlay */
+#expressions {
+  position: absolute; top: 0; left: 0;
+  width: 100%; height: 100%;
+  pointer-events: none;
+}
+.sweat-drop {
+  position: absolute; top: 15%; right: 18%;
+  font-size: 20px; opacity: 0;
+  animation: sweatAnim 2s ease-in-out;
+}
+@keyframes sweatAnim {
+  0%{opacity:0;transform:translateY(0)} 20%{opacity:1} 80%{opacity:1;transform:translateY(20px)} 100%{opacity:0;transform:translateY(30px)}
+}
+.music-note {
+  position: absolute; font-size: 14px; opacity: 0;
+  animation: noteAnim 1.8s ease-out forwards;
+}
+@keyframes noteAnim {
+  0%{opacity:0.8;transform:translate(0,0) rotate(0)} 100%{opacity:0;transform:translate(20px,-35px) rotate(15deg)}
+}
+
+/* Sleep overlay */
+.sleeping #pet-stage { filter: brightness(0.85); }
+#zzz {
+  position: absolute; top: 2px; right: 5px;
+  font-size: 14px; color: rgba(196,168,130,0.7);
+  opacity: 0; pointer-events: none;
+}
+.sleeping #zzz { opacity: 1; }
+#zzz span { display: inline-block; animation: zzzFloat 2.5s ease-in-out infinite; }
+#zzz span:nth-child(2) { animation-delay: 0.8s; font-size: 11px; }
+#zzz span:nth-child(3) { animation-delay: 1.6s; font-size: 9px; }
+@keyframes zzzFloat {
+  0%{transform:translateY(0) scale(0.8);opacity:0} 30%{opacity:1} 100%{transform:translateY(-25px) translateX(8px) scale(1.1);opacity:0}
+}
+
+/* ════════════════════════════════════════
+   Action effects on #pet-stage (sprite actions need no CSS animation)
+   ════════════════════════════════════════ */
+#pet-stage { transform-origin: center bottom; transition: filter 0.4s; }
+
+/* Sleep — dim the stage */
+.act-sleep #pet-stage { filter: brightness(0.92); }
+
+/* Thinking dots */
+#think-dots {
+  position: absolute; top: 8%; left: 50%;
+  transform: translateX(-50%);
+  font-size: 12px; color: rgba(196,168,130,0.8);
+  opacity: 0; pointer-events: none; z-index: 10;
+}
+.act-think #think-dots { opacity: 1; }
+#think-dots span { display: inline-block; animation: thinkDot 1.4s ease-in-out infinite; }
+#think-dots span:nth-child(2) { animation-delay: 0.2s; }
+#think-dots span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes thinkDot {
+  0%,100% { transform: translateY(0); opacity: 0.3; }
+  50% { transform: translateY(-6px); opacity: 1; }
+}
+
+/* Dust particles for jump */
+.dust {
+  position: absolute; bottom: 8%;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: rgba(196,168,130,0.4);
+  pointer-events: none; z-index: 3;
+  animation: dustFly 0.5s ease-out forwards;
+}
+@keyframes dustFly {
+  0% { opacity: 0.8; transform: translate(0,0) scale(1); }
+  100% { opacity: 0; transform: translate(var(--dx, 20px), -10px) scale(0.3); }
+}
+
+/* ═══ 互动动画效果 ═══ */
+#pet-stage.bounce { animation: petBounce 0.5s cubic-bezier(0.34,1.56,0.64,1); }
+@keyframes petBounce {
+  0% { transform: scale(1); }
+  30% { transform: scale(1.08) translateY(-8px); }
+  50% { transform: scale(1.03) translateY(-3px); }
+  70% { transform: scale(1.05) translateY(-5px); }
+  100% { transform: scale(1) translateY(0); }
+}
+#pet-stage.heartbeat { animation: petHeart 0.6s ease-in-out; }
+@keyframes petHeart {
+  0%,100% { transform: scale(1); }
+  15% { transform: scale(1.12); }
+  30% { transform: scale(1); }
+  45% { transform: scale(1.08); }
+  60% { transform: scale(1); }
+}
+#pet-stage.spin { animation: petSpin 0.8s cubic-bezier(0.16,1,0.3,1); }
+@keyframes petSpin {
+  0% { transform: rotate(0) scale(1); }
+  50% { transform: rotate(180deg) scale(1.1); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+#pet-stage.shake { animation: petShake 0.4s ease-in-out; }
+@keyframes petShake {
+  0%,100% { transform: translateX(0); }
+  25% { transform: translateX(-4px) rotate(-2deg); }
+  50% { transform: translateX(4px) rotate(2deg); }
+  75% { transform: translateX(-3px) rotate(-1deg); }
+}
+
+.pet-particle {
+  position: absolute;
+  font-size: 0.8rem;
+  pointer-events: none;
+  z-index: 10;
+  animation: particleUp 1.5s ease-out forwards;
+}
+@keyframes particleUp {
+  0% { opacity: 0; transform: translate(0,0) scale(0.5); }
+  15% { opacity: 1; transform: translate(var(--dx,0), -10px) scale(1.2); }
+  100% { opacity: 0; transform: translate(var(--dx,0), -70px) scale(0.7); }
+}
+
+.pet-glow {
+  position: absolute; inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(196,168,130,0.2), transparent 65%);
+  animation: glowPulse 4s ease-in-out infinite;
+  pointer-events: none; z-index: 0;
+}
+@keyframes glowPulse {
+  0%,100% { opacity: 0.3; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(1.2); }
+}
+
+/* ═══ 更多互动动画 ═══ */
+#pet-stage.wiggle { animation: petWiggle 0.6s ease-in-out; }
+@keyframes petWiggle {
+  0%,100% { transform: rotate(0) scale(1); }
+  20% { transform: rotate(-6deg) scale(1.03); }
+  40% { transform: rotate(5deg) scale(1.03); }
+  60% { transform: rotate(-4deg) scale(1.02); }
+  80% { transform: rotate(3deg) scale(1.01); }
+}
+
+#pet-stage.squish { animation: petSquish 0.5s cubic-bezier(0.34,1.56,0.64,1); }
+@keyframes petSquish {
+  0% { transform: scaleY(1) scaleX(1); }
+  30% { transform: scaleY(0.85) scaleX(1.15); }
+  50% { transform: scaleY(1.1) scaleX(0.95); }
+  70% { transform: scaleY(0.95) scaleX(1.05); }
+  100% { transform: scaleY(1) scaleX(1); }
+}
+
+#pet-stage.flash { animation: petFlash 0.4s ease-out; }
+@keyframes petFlash {
+  0%,100% { filter: brightness(1) drop-shadow(0 4px 8px rgba(0,0,0,0.2)); }
+  50% { filter: brightness(1.5) drop-shadow(0 0 16px rgba(255,230,180,0.6)); }
+}
+
+#pet-stage.float-up { animation: floatUp 2s ease-in-out; }
+@keyframes floatUp {
+  0%,100% { transform: translateY(0); }
+  50% { transform: translateY(-12px) scale(1.02); }
+}
+
+#pet-stage.tilt { animation: petTilt 0.5s ease-in-out; }
+@keyframes petTilt {
+  0%,100% { transform: rotate(0); }
+  50% { transform: rotate(-8deg) translateY(-2px); }
+}
+
+/* 爆裂粒子 */
+.pet-burst {
+  position: absolute;
+  width: 5px; height: 5px;
+  border-radius: 50%;
+  pointer-events: none; z-index: 10;
+  animation: burstOut 0.8s ease-out forwards;
+}
+@keyframes burstOut {
+  0% { opacity: 1; transform: translate(0,0) scale(1); }
+  100% { opacity: 0; transform: translate(var(--bx,0), var(--by,0)) scale(0.3); }
+}
+
+/* 旋转星光环 */
+.pet-sparkle-ring {
+  position: absolute; inset: -20px;
+  pointer-events: none; z-index: 8;
+  animation: ringRotate 2s linear, ringFade 2s ease-out forwards;
+}
+@keyframes ringRotate { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+@keyframes ringFade { 0% { opacity: 0; } 20% { opacity: 1; } 100% { opacity: 0; } }
+.pet-sparkle-ring span {
+  position: absolute;
+  font-size: 0.6rem;
+  color: rgba(255,220,150,0.8);
+}
+
+/* 拖尾残影 */
+.pet-trail {
+  position: absolute;
+  pointer-events: none; z-index: 1;
+  opacity: 0.3;
+  animation: trailFade 0.6s ease-out forwards;
+}
+@keyframes trailFade {
+  0% { opacity: 0.4; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.1) translateY(-8px); }
+}
+
+/* 漂浮爱心（闲置时） */
+.pet-float-heart {
+  position: absolute;
+  font-size: 0.65rem;
+  pointer-events: none; z-index: 5;
+  animation: heartFloat 3s ease-out forwards;
+}
+@keyframes heartFloat {
+  0% { opacity: 0; transform: translateY(0) scale(0.5); }
+  15% { opacity: 0.6; }
+  100% { opacity: 0; transform: translateY(-60px) scale(0.8) rotate(var(--rot, 10deg)); }
+}
+
+/* 点击涟漪 */
+.pet-ripple {
+  position: absolute;
+  border-radius: 50%;
+  border: 2px solid rgba(196,168,130,0.4);
+  pointer-events: none; z-index: 4;
+  animation: rippleExpand 0.8s ease-out forwards;
+}
+@keyframes rippleExpand {
+  0% { opacity: 0.6; transform: scale(0.3); }
+  100% { opacity: 0; transform: scale(2); }
+}
+
+/* 彩纸庆祝 */
+.pet-confetti {
+  position: absolute;
+  width: 4px; height: 8px;
+  pointer-events: none; z-index: 10;
+  animation: confettiFall 1.5s ease-out forwards;
+}
+@keyframes confettiFall {
+  0% { opacity: 1; transform: translate(0,0) rotate(0); }
+  100% { opacity: 0; transform: translate(var(--cx,0), 50px) rotate(var(--cr, 360deg)); }
+}
+
+/* AI Panel (Bubble) — sized to fit 192px pet window */
+#ai-panel {
+  -webkit-app-region: no-drag;
+  position: absolute; bottom: 8px; left: 50%;
+  transform: translateX(-50%) scale(0.8) translateY(10px);
+  width: calc(100% - 8px);
+  max-height: calc(100% - 16px);
+  background: rgba(26,21,32,0.92);
+  border: 1px solid rgba(196,168,130,0.15);
+  border-radius: 18px 18px 4px 18px;
+  backdrop-filter: blur(20px);
+  opacity: 0; pointer-events: none;
+  transition: all 0.35s cubic-bezier(0.34,1.56,0.64,1);
+  overflow: hidden;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+  z-index: 100;
+  display: flex; flex-direction: column;
+}
+#ai-panel::after {
+  content: ''; position: absolute;
+  bottom: -8px; left: 18px;
+  width: 14px; height: 14px;
+  background: rgba(26,21,32,0.92);
+  border-right: 1px solid rgba(196,168,130,0.15);
+  border-bottom: 1px solid rgba(196,168,130,0.15);
+  transform: rotate(45deg); border-radius: 0 0 3px 0;
+}
+#ai-panel.open {
+  opacity: 1; pointer-events: auto;
+  transform: translateX(-50%) scale(1) translateY(0);
+}
+#ai-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 12px; border-bottom: 1px solid rgba(196,168,130,0.1);
+}
+#ai-header span { color: #c4a882; font-size: 11px; font-weight: 600; }
+#ai-close {
+  background: none; border: none; color: rgba(255,255,255,0.3);
+  font-size: 14px; cursor: pointer; width: 22px; height: 22px;
+  border-radius: 50%; display: flex; align-items: center; justify-content: center;
+}
+#ai-close:hover { color: #ff8899; background: rgba(255,255,255,0.06); }
+#ai-messages {
+  flex: 1; min-height: 0; max-height: 120px; overflow-y: auto; padding: 8px 12px;
+}
+#ai-messages::-webkit-scrollbar { width: 3px; }
+#ai-messages::-webkit-scrollbar-thumb { background: rgba(196,168,130,0.25); border-radius: 2px; }
+.ai-msg { margin-bottom: 6px; font-size: 11px; line-height: 1.45; word-break: break-word; }
+.ai-msg.user { color: rgba(196,168,130,0.9); text-align: right; font-size: 10px; }
+.ai-msg.bot { color: rgba(255,255,255,0.85); background: rgba(196,168,130,0.06); border-radius: 12px; padding: 5px 10px; }
+.ai-msg.bot .typing { display: inline-block; animation: dotBounce 1.2s infinite; }
+@keyframes dotBounce { 0%,80%,100%{opacity:0.2} 40%{opacity:1} }
+#ai-input-wrap { display: flex; gap: 6px; padding: 8px 10px 10px; }
+#ai-input {
+  flex: 1; background: rgba(255,255,255,0.05);
+  border: 1px solid rgba(196,168,130,0.15);
+  border-radius: 14px; padding: 6px 10px;
+  color: #fff; font-size: 11px; outline: none;
+  min-width: 0;
+}
+#ai-input:focus { border-color: rgba(196,168,130,0.4); }
+#ai-input::placeholder { color: rgba(255,255,255,0.2); }
+#ai-send {
+  background: rgba(196,168,130,0.15); border: 1px solid rgba(196,168,130,0.2);
+  border-radius: 14px; color: #c4a882; padding: 6px 10px; font-size: 11px;
+  cursor: pointer; white-space: nowrap; flex-shrink: 0;
+}
+#ai-send:hover { background: rgba(196,168,130,0.25); }
+#ai-send:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* Tooltip */
+#tooltip {
+  position: absolute; bottom: 240px; left: 50%; transform: translateX(-50%);
+  background: rgba(26,21,32,0.9); border: 1px solid rgba(196,168,130,0.2);
+  border-radius: 8px; padding: 4px 10px; color: rgba(255,255,255,0.6);
+  font-size: 11px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.3s;
+}
+#pet-wrap.show-tip #tooltip { opacity: 1; }
+
+/* Status */
+#status-dot {
+  position: absolute; top: 5px; left: 5px; width: 6px; height: 6px;
+  border-radius: 50%; background: #6bc4a0; opacity: 0.6;
+}
+#status-dot.offline { background: #888; }
+
+/* ═══ 摄像头情绪感知 ═══ */
+#camera-status {
+  position: absolute; top: 4px; right: 4px;
+  width: 24px; height: 24px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; cursor: pointer;
+  -webkit-app-region: no-drag;
+  opacity: 0.5;
+  transition: opacity 0.3s;
+  z-index: 20;
+}
+#camera-status:hover { opacity: 1; }
+#camera-status.active {
+  opacity: 1;
+  animation: camPulse 2s ease-in-out infinite;
+}
+@keyframes camPulse {
+  0%,100% { transform: scale(1); }
+  50% { transform: scale(1.1); }
+}
+#camera-status .cam-dot {
+  position: absolute;
+  bottom: 1px; right: 1px;
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: #6bc4a0;
+  border: 1px solid #fff;
+}
+#cam-video {
+  position: absolute;
+  top: 0; left: 0;
+  width: 1px; height: 1px;
+  opacity: 0; pointer-events: none;
+}
+#cam-canvas {
+  position: absolute;
+  top: 0; left: 0;
+  width: 1px; height: 1px;
+  opacity: 0; pointer-events: none;
+}
+
+/* Status indicator */
+#status-indicator {
+  -webkit-app-region: no-drag;
+  position: absolute; bottom: 4px; left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 10px;
+  border-radius: 10px;
+  background: rgba(26,21,32,0.85);
+  border: 1px solid rgba(107,180,160,0.3);
+  color: #6bd4a0;
+  font-size: 10px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.4s;
+  pointer-events: none;
+  z-index: 20;
+}
+#status-indicator.visible { opacity: 1; }
+#status-indicator.thinking { border-color: rgba(196,168,130,0.4); color: #c4a882; }
+#status-indicator.speaking { border-color: rgba(212,160,107,0.4); color: #d4a06b; }
+#status-indicator.error { border-color: rgba(255,136,153,0.4); color: #ff8899; }
+#status-indicator .pulse {
+  display: inline-block; width: 5px; height: 5px;
+  border-radius: 50%; margin-right: 4px;
+  background: currentColor;
+  animation: statusPulse 1.2s ease-in-out infinite;
+}
+@keyframes statusPulse {
+  0%,100%{opacity:0.4;transform:scale(0.8)} 50%{opacity:1;transform:scale(1.2)}
+}
+
+/* Chat button */
+#chat-btn {
+  -webkit-app-region: no-drag;
+  position: absolute; top: 8px; right: 8px;
+  width: 28px; height: 28px;
+  border-radius: 50%;
+  background: rgba(196,168,130,0.15);
+  border: 1px solid rgba(196,168,130,0.25);
+  color: #c4a882; font-size: 14px;
+  cursor: pointer; z-index: 10;
+  opacity: 0.45;
+  transition: opacity 0.3s;
+}
+#pet-wrap:hover #chat-btn { opacity: 1; }
+#chat-btn:hover { background: rgba(196,168,130,0.3); }
+
+/* Action tags — 隐藏 */
+#action-tags { display: none !important; }
+#pet-wrap:hover #size-ctrl { opacity: 1; pointer-events: auto; }
+#size-slider::-webkit-slider-thumb { -webkit-appearance:none; width:12px; height:12px; border-radius:50%; background:#c4a882; cursor:pointer; }
+.action-tag {
+  padding: 2px 7px; border-radius: 10px;
+  background: rgba(26,21,32,0.8); border: 1px solid rgba(196,168,130,0.2);
+  color: rgba(255,255,255,0.5); font-size: 9px; cursor: pointer;
+  white-space: nowrap; transition: all 0.2s; user-select: none;
+}
+.action-tag:hover { background: rgba(196,168,130,0.2); color: rgba(255,255,255,0.9); }
+.action-tag.active {
+  background: rgba(196,168,130,0.3); border-color: rgba(196,168,130,0.5);
+  color: #c4a882; font-weight: 600;
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+<div id="pet-wrap">
+  <div id="status-dot"></div>
+  <div id="camera-status" title="点击开启/关闭摄像头情绪感知">
+    📷<span class="cam-dot" style="display:none"></span>
+  </div>
+  <video id="cam-video" autoplay playsinline muted></video>
+  <canvas id="cam-canvas"></canvas>
+  <div id="tooltip">拖动我</div>
+  <div id="zzz"><span>💤</span><span>💤</span><span>💤</span></div>
+
+  <button id="chat-btn" aria-label="打开聊天">💬</button>
+
+  <div id="pet-click"></div>
+
+  <div id="pet-stage">
+    <div id="lottie-container"></div>
+    <div class="pet-sway-wrap">
+      <div class="fallback-img" id="fallback-img"></div>
+    </div>
+    <div id="expressions"></div>
+  <div id="think-dots"><span>·</span><span>·</span><span>·</span></div>
+  </div>
+
+  <div id="status-indicator"><span class="pulse"></span><span id="status-text">就绪</span></div>
+
+  <div id="action-tags"></div>
+
+  <div id="size-ctrl" style="position:absolute;bottom:-36px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;opacity:0;transition:opacity .2s;z-index:10;">
+    <span style="font-size:11px;color:#8ba0b4;">小</span>
+    <input type="range" id="size-slider" min="50" max="200" value="100" style="width:80px;height:4px;-webkit-appearance:none;background:#c4a882;border-radius:2px;outline:none;">
+    <span style="font-size:11px;color:#8ba0b4;">大</span>
+  </div>
+
+  <div id="ai-panel">
+    <div id="ai-header">
+      <span>✦ 助手</span>
+      <button id="ai-close" aria-label="关闭">✕</button>
+    </div>
+    <div id="ai-messages"></div>
+    <div id="ai-input-wrap">
+      <input id="ai-input" type="text" placeholder="和我说说话..." autocomplete="off" aria-label="输入消息">
+      <button id="ai-send" aria-label="发送">发送</button>
+    </div>
+  </div>
+</div>
+
+<script src="../assets/lottie.min.js"></script>
+<script>
+(() => {
+  // ════════════════════════════════════════
+  //  Lottie-based animation system
+  // ════════════════════════════════════════
+
+  const ANIM_PATH = './pet-animations/';
+  const SHEET_DIR = '../assets/pet-actions/';
+
+  // ══════════ 动作注册表: 新增动作只改这里 ══════════
+  // 步骤: (1) _gen_new_actions_v4.py 加 VIDEOS 条目跑出精灵图 (2) 下面登记一条
+  //   label: 标签文字  sheet: 精灵图文件名  cols/rows/frames/fps: 网格与播放
+  //   loop: 循环(默认否, 播完 returnAfter 毫秒后回休息)
+  //   moods: 承接的情绪(detMood联动; 词表在下方 MOOD_WORDS 登记)
+  //   greet/agree: 标记为问候/同意应答动作(各最多一个)
+  //   idle: 参与待机随机播放(休息45~150秒后随机触发一次, 播完自动回休息)
+  const ACTIONS = {
+    sleep: { label: '休息', sheet: 'pet-action-sleep.png', cols: 8, rows: 6, frames: 48, fps: 12, loop: true },
+    wave:  { label: '挥手打招呼', sheet: 'pet-action-wave.png', cols: 16, rows: 8, frames: 121, fps: 24, returnAfter: 2000, greet: true },
+    happy: { label: '开心捧脸', sheet: 'pet-action-happy.png', cols: 16, rows: 8, frames: 121, fps: 24, returnAfter: 2000, moods: ['happy', 'cheerful'] },
+    affection: { label: '撒娇贴贴', sheet: 'pet-action-affection.png', cols: 16, rows: 8, frames: 97, fps: 24, returnAfter: 2000, moods: ['affectionate'] },
+    agree: { label: '同意', sheet: 'pet-action-agree.png', cols: 16, rows: 8, frames: 91, fps: 24, returnAfter: 2000, agree: true },
+    think: { label: '疑惑托腮', sheet: 'pet-action-think.png', cols: 16, rows: 8, frames: 121, fps: 24, returnAfter: 2000, moods: ['thinking'] },
+    sad:   { label: '难过哭泣', sheet: 'pet-action-sad.png', cols: 16, rows: 8, frames: 121, fps: 24, returnAfter: 2000, moods: ['sad'] },
+    angry: { label: '生气嘟嘴', sheet: 'pet-action-angry.png', cols: 16, rows: 8, frames: 104, fps: 24, returnAfter: 2000, moods: ['angry'] },
+    stretch: { label: '伸懒腰', sheet: 'pet-action-stretch.png', cols: 16, rows: 8, frames: 121, fps: 24, returnAfter: 2000, idle: true },
+    idle: { label: '待机小动作', sheet: 'pet-action-idle.png', cols: 16, rows: 8, frames: 121, fps: 24, returnAfter: 2000, idle: true },
+    awake: { label: '待机', sheet: 'pet-action-idle.png', cols: 16, rows: 8, frames: 121, fps: 24, loop: true },
+  };
+
+  // 本地情绪词表(classifyMood兜底); 顺序=判定优先级(平局取先列者), 明确情绪词排在thinking前
+  const MOOD_WORDS = {
+    happy: /(哈哈|嘿嘿|嘻嘻|开心|太好了|好耶|真棒|太棒|恭喜|可爱|喜欢|幸福)/,
+    affectionate: /(爱你|想你|抱抱|么么|心疼|宝贝|最爱你)/,
+    sad: /(难过|伤心|呜呜|哭泣|眼泪|想哭|委屈|不开心|好难受|心痛|对不起)/,
+    angry: /(生气|气死|气人|讨厌|烦死|可恶|太过分|离谱|无语|忍不了|受够)/,
+    thinking: /(让我想想|想想|思考|为什么|怎么办|该怎么|疑问)/,
+  };
+
+  // ── 以下自动派生, 勿手改 ──
+  const ANIMATIONS = Object.keys(ACTIONS);
+  const TAG_LABELS = Object.fromEntries(ANIMATIONS.map(k => [k, ACTIONS[k].label]));
+  const ACTION_CLASSES = ANIMATIONS.map(k => 'act-' + k);
+  const ACTION_CONFIG = Object.fromEntries(ANIMATIONS.map(k => {
+    const a = ACTIONS[k];
+    return [k, { sheet: SHEET_DIR + a.sheet, cols: a.cols, rows: a.rows, frames: a.frames, fps: a.fps, loop: !!a.loop, returnAfter: a.returnAfter || 0 }];
+  }));
+  const MOOD_ACTIONS = {};
+  ANIMATIONS.forEach(k => (ACTIONS[k].moods || []).forEach(m => { MOOD_ACTIONS[m] = k; }));
+  const GREET_ACTION = ANIMATIONS.find(k => ACTIONS[k].greet);
+  const AGREE_ACTION = ANIMATIONS.find(k => ACTIONS[k].agree);
+
+  let currentState = 'sleep';
+  let currentAnim = null;
+  let animCache = {};
+  let lottieReady = typeof lottie !== 'undefined';
+
+  const container = document.getElementById('lottie-container');
+  const fallbackImg = document.getElementById('fallback-img');
+  const tagBar = document.getElementById('action-tags');
+
+  // ── 动作标签 ──
+  function renderTags() {
+    tagBar.innerHTML = '';
+    ANIMATIONS.forEach(name => {
+      const tag = document.createElement('span');
+      tag.className = 'action-tag' + (name === currentState ? ' active' : '');
+      tag.textContent = TAG_LABELS[name] || name;
+      tag.dataset.action = name;
+      tag.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerAction(name);
+      });
+      tagBar.appendChild(tag);
+    });
+  }
+
+  function updateActiveTag() {
+    tagBar.querySelectorAll('.action-tag').forEach(t => {
+      t.classList.toggle('active', t.dataset.action === currentState);
+    });
+  }
+
+  renderTags();
+
+  // ── CSS 动画控制器 ──
+  function playImageAnim(name) {
+    ACTION_CLASSES.forEach(c => document.body.classList.remove(c));
+    document.body.classList.add('act-' + name);
+
+    if (spriteActionTimer) { clearTimeout(spriteActionTimer); spriteActionTimer = null; }
+
+    // Sleep state: add sleeping class
+    if (name === 'sleep') {
+      document.body.classList.add('sleeping');
+    } else {
+      document.body.classList.remove('sleeping');
+    }
+
+    // 切换精灵图
+    switchSpriteSheet(name);
+  }
+
+  function spawnDust() {
+    const stage = document.getElementById('pet-stage');
+    for (let i = 0; i < 5; i++) {
+      const d = document.createElement('div');
+      d.className = 'dust';
+      d.style.left = (40 + Math.random() * 20) + '%';
+      d.style.setProperty('--dx', (Math.random() * 40 - 20) + 'px');
+      d.style.animationDelay = (i * 0.1) + 's';
+      stage.appendChild(d);
+      setTimeout(() => d.remove(), 800);
+    }
+  }
+
+  // ═══ 互动动画效果 ═══
+  const ACTION_EFFECTS = {
+    wave: 'bounce', happy: 'heartbeat', agree: 'bounce',
+    think: 'shake', sad: 'shake', angry: 'shake', stretch: 'bounce',
+    idle: 'wiggle', sleep: 'float-up', affection: 'heartbeat',
+    awake: 'tilt',
+  };
+  const PARTICLE_MAP = {
+    wave: ['✨','👋'], happy: ['💕','✨','🌟'], agree: ['👍','✨'],
+    think: ['💭','✨'], sad: ['💧','💦'], angry: ['💢','⚡'], stretch: ['💫','🔄'],
+    idle: ['🍃','✨'], affection: ['💕','💗','💖'], awake: ['☀️','✨'],
+  };
+  function playPetEffect(action) {
+    const stage = document.getElementById('pet-stage');
+    const wrap = document.getElementById('pet-wrap');
+    if (!stage) return;
+
+    // 主动画
+    const effect = ACTION_EFFECTS[action];
+    if (effect) {
+      stage.classList.remove('bounce','heartbeat','spin','shake','wiggle','squish','flash','float-up','tilt');
+      void stage.offsetWidth;
+      stage.classList.add(effect);
+      setTimeout(() => stage.classList.remove(effect), 800);
+    }
+  }
+
+  function _flash(stage) {
+    stage.classList.add('flash');
+    setTimeout(() => stage.classList.remove('flash'), 400);
+  }
+
+  function _burst(wrap, action) {
+    const colors = { happy: ['#ffc97a','#ffb347'], affection: ['#ff9ec4','#ff6b9d'], angry: ['#e8685a','#c0392b'], stretch: ['#7dd3a0','#8bc9a3'] };
+    const pal = colors[action] || ['#ffc97a','#c4a882'];
+    for (let i = 0; i < 10; i++) {
+      const p = document.createElement('div');
+      p.className = 'pet-burst';
+      const angle = (i / 10) * Math.PI * 2;
+      const dist = 30 + Math.random() * 25;
+      p.style.setProperty('--bx', (Math.cos(angle) * dist) + 'px');
+      p.style.setProperty('--by', (Math.sin(angle) * dist) + 'px');
+      p.style.left = '45%'; p.style.top = '45%';
+      p.style.background = pal[i % 2];
+      wrap.appendChild(p);
+      setTimeout(() => p.remove(), 900);
+    }
+  }
+
+  function _confetti(wrap) {
+    const colors = ['#ffc97a','#ff9ec4','#7dd3a0','#8ba0b4','#c4a882','#be9b94'];
+    for (let i = 0; i < 14; i++) {
+      const c = document.createElement('div');
+      c.className = 'pet-confetti';
+      c.style.left = (20 + Math.random() * 60) + '%';
+      c.style.top = '20%';
+      c.style.background = colors[Math.floor(Math.random() * colors.length)];
+      c.style.setProperty('--cx', ((Math.random() - 0.5) * 80) + 'px');
+      c.style.setProperty('--cr', (Math.random() * 720 - 360) + 'deg');
+      c.style.animationDelay = (i * 0.04) + 's';
+      wrap.appendChild(c);
+      setTimeout(() => c.remove(), 1700);
+    }
+  }
+
+  function _sparkleRing(wrap) {
+    const ring = document.createElement('div');
+    ring.className = 'pet-sparkle-ring';
+    for (let i = 0; i < 8; i++) {
+      const s = document.createElement('span');
+      s.textContent = '✦';
+      const angle = (i / 8) * 360;
+      const r = 40;
+      s.style.left = `calc(50% + ${Math.cos(angle * Math.PI/180) * r}px - 4px)`;
+      s.style.top = `calc(50% + ${Math.sin(angle * Math.PI/180) * r}px - 4px)`;
+      ring.appendChild(s);
+    }
+    wrap.appendChild(ring);
+    setTimeout(() => ring.remove(), 2100);
+  }
+
+  function _ripple(wrap) {
+    const r = document.createElement('div');
+    r.className = 'pet-ripple';
+    r.style.left = '35%'; r.style.top = '35%';
+    r.style.width = '40px'; r.style.height = '40px';
+    wrap.appendChild(r);
+    setTimeout(() => r.remove(), 850);
+  }
+
+  function spawnParticles(action) {
+    const emojis = PARTICLE_MAP[action] || ['✨'];
+    const count = action === 'happy' ? 6 : 4;
+    for (let i = 0; i < count; i++) {
+      setTimeout(() => {
+        const p = document.createElement('div');
+        p.className = 'pet-particle';
+        p.textContent = emojis[Math.floor(Math.random() * emojis.length)];
+        p.style.left = (30 + Math.random() * 40) + '%';
+        p.style.top = (40 + Math.random() * 30) + '%';
+        p.style.setProperty('--dx', ((Math.random() - 0.5) * 50) + 'px');
+        document.getElementById('pet-wrap').appendChild(p);
+        setTimeout(() => p.remove(), 1600);
+      }, i * 80);
+    }
+  }
+
+  // 动作播放参数(ACTION_CONFIG)由上方动作注册表派生
+  let spriteFrame = 0;
+  let spriteActionStart = -1;
+  let currentSpriteAction = 'sleep';
+  let spriteActionTimer = null;
+  const preloadedSheets = {};
+
+  function preloadSheets() {
+    for (const [name, cfg] of Object.entries(ACTION_CONFIG)) {
+      if (cfg.sheet) {
+        const img = new Image();
+        img.src = cfg.sheet;
+        img.onload = () => { preloadedSheets[name] = true; console.log('[Pet] 预加载:', name); };
+        img.onerror = () => console.warn('[Pet] 预加载失败:', name);
+      }
+    }
+  }
+
+  function switchSpriteSheet(actionName) {
+    const cfg = ACTION_CONFIG[actionName];
+    if (!cfg || !cfg.sheet) {
+      // No sprite for this action (e.g. jump) — hide fallback-img, use CSS
+      fallbackImg.style.backgroundImage = 'none';
+      return;
+    }
+    fallbackImg.style.backgroundImage = 'url("' + cfg.sheet + '")';
+    fallbackImg.style.backgroundSize = (cfg.cols * 100) + '% ' + (cfg.rows * 100) + '%';
+    currentSpriteAction = actionName;
+    spriteFrame = 0;
+    spriteActionStart = -1;
+  }
+
+  // 按时间计算帧号(而非每tick自增1): rAF量化误差会让实际fps偏低(60Hz下24fps配置实播20fps),
+  // 且后台标签节流后帧号始终与真实时间对齐
+  function updateSpriteFrame(ts) {
+    const cfg = ACTION_CONFIG[currentSpriteAction];
+    if (cfg && cfg.sheet) {
+      if (spriteActionStart < 0) spriteActionStart = ts;
+      const elapsed = (ts - spriteActionStart) / 1000 * cfg.fps;
+      let frame;
+      if (cfg.loop) {
+        frame = Math.floor(elapsed) % cfg.frames;
+      } else {
+        frame = Math.min(cfg.frames - 1, Math.floor(elapsed));
+      }
+      if (frame !== spriteFrame) {
+        spriteFrame = frame;
+        const col = frame % cfg.cols;
+        const row = Math.floor(frame / cfg.cols);
+        fallbackImg.style.backgroundPosition = (col / (cfg.cols - 1)) * 100 + '% ' + (row / (cfg.rows - 1)) * 100 + '%';
+        if (!cfg.loop && frame >= cfg.frames - 1 && cfg.returnAfter > 0 && !spriteActionTimer) {
+          spriteActionTimer = setTimeout(() => {
+            spriteActionTimer = null;
+            if (currentState === currentSpriteAction) {
+              triggerAction('sleep');
+            }
+          }, cfg.returnAfter);
+        }
+      }
+    }
+    requestAnimationFrame(updateSpriteFrame);
+  }
+
+  preloadSheets();
+  switchSpriteSheet('sleep');
+  requestAnimationFrame(updateSpriteFrame);
+
+  function loadAnim(name) {
+    if (!lottieReady) return null;
+    try {
+      const anim = lottie.loadAnimation({
+        container: container,
+        renderer: 'svg',
+        loop: name === 'sleep',
+        autoplay: true,
+        path: ANIM_PATH + name + '.json'
+      });
+      return anim;
+    } catch (e) {
+      console.warn('Lottie load failed for', name, e);
+      return null;
+    }
+  }
+
+  // ── 待机状态(awake): 循环播放待机精灵图, AWAKE_HOLD 后自动回休息 ──
+  const AWAKE_HOLD = 30000; // 待机状态停留时长(ms), 调"醒着多久"改这里
+  let _awakeTmr = null;
+  function _enterAwake() {
+    clearTimeout(_awakeTmr);
+    _awakeTmr = setTimeout(() => {
+      if (currentState === 'awake') window.triggerAction('sleep');
+    }, AWAKE_HOLD);
+  }
+
+  function playState(name) {
+    if (!ACTION_CONFIG[name]) return;
+    if (currentState !== 'sleep' && name === 'sleep') _onReturnToSleep();
+    if (name === 'awake' && currentState !== 'awake') _enterAwake();
+    if (currentState === 'awake' && name !== 'awake') clearTimeout(_awakeTmr);
+    currentState = name;
+    updateActiveTag();
+    playImageAnim(name);
+    if (currentAnim) {
+      try { currentAnim.destroy(); } catch (e) {}
+      currentAnim = null;
+    }
+    container.innerHTML = '';
+  }
+
+  function initLottie() {
+    playImageAnim('sleep');
+  }
+
+  window.triggerAction = (name) => {
+    playState(name);
+    playPetEffect(name);
+    // 反向同步到主窗口(如果是IPC环境)
+    if (window.petSync?.backToMain) {
+      window.petSync.backToMain(JSON.stringify({ action: name, sync: true }));
+    }
+  };
+  window.getPetState = () => currentState;
+
+  // ── Expressions ──
+  const exprEl = document.getElementById('expressions');
+  function showExpression(type) {
+    const el = document.createElement('div');
+    if (type === 'sweat') { el.className = 'sweat-drop'; el.textContent = '💧'; }
+    else if (type === 'note') { el.className = 'music-note'; el.textContent = '🎵'; el.style.top = '15%'; el.style.right = '15%'; }
+    if (el.textContent) { exprEl.appendChild(el); setTimeout(() => el.remove(), 2000); }
+  }
+
+  // ── Init ──
+  initLottie();
+
+  // ── Collect all intervals for cleanup ──
+  const _intervals = [];
+  function setIntervalSafe(fn, ms) {
+    const id = setInterval(fn, ms);
+    _intervals.push(id);
+    return id;
+  }
+
+  // ── 待机随机小动作: 休息持续一段时间后偶尔自己动一下(待机动作/伸懒腰), 提升活物感 ──
+  // idleMin/idleMax: 触发等待区间(秒), 调"活物感"节奏改这里
+  const IDLE_ACTIONS = ANIMATIONS.filter(k => ACTIONS[k].idle);
+  const IDLE_WAIT = { min: 60, max: 180 }; // 休息60~180秒后随机触发下一次
+  const _randIdleWait = () => (IDLE_WAIT.min + Math.random() * (IDLE_WAIT.max - IDLE_WAIT.min)) * 1000;
+  let _idleWaitMs = IDLE_ACTIONS.length ? _randIdleWait() : Infinity;
+  let _sleepSince = Date.now();
+  function _onReturnToSleep() {
+    _sleepSince = Date.now();
+    _idleWaitMs = _randIdleWait();
+  }
+  if (IDLE_ACTIONS.length) {
+    setIntervalSafe(() => {
+      if (currentState === 'sleep' && document.visibilityState === 'visible' && Date.now() - _sleepSince > _idleWaitMs) {
+        const act = IDLE_ACTIONS[Math.floor(Math.random() * IDLE_ACTIONS.length)];
+        console.log('[Pet] 待机随机动作:', act);
+        window.triggerAction(act); // 播完由 returnAfter 自动回休息, 计时重启
+      }
+    }, 5000);
+  }
+
+  // ═══ 闲置时漂浮爱心 ═══
+  setIntervalSafe(() => {
+    if (document.visibilityState !== 'visible') return;
+    if (currentState === 'sleep' || currentState === 'awake') {
+      const wrap = document.getElementById('pet-wrap');
+      if (!wrap) return;
+      if (Math.random() > 0.4) return; // 60%概率不生成, 避免太频繁
+      const h = document.createElement('div');
+      h.className = 'pet-float-heart';
+      h.textContent = Math.random() > 0.5 ? '💕' : '✨';
+      h.style.left = (30 + Math.random() * 40) + '%';
+      h.style.top = '60%';
+      h.style.setProperty('--rot', (Math.random() * 30 - 15) + 'deg');
+      wrap.appendChild(h);
+      setTimeout(() => h.remove(), 3100);
+    }
+  }, 15000);
+
+  // ═══ 鼠标悬停反应 ═══
+  let _hoverCooldown = 0;
+  document.getElementById('pet-click')?.addEventListener('pointerenter', () => {
+    if (Date.now() < _hoverCooldown) return;
+    _hoverCooldown = Date.now() + 3000;
+    const stage = document.getElementById('pet-stage');
+    if (!stage) return;
+    // 轻微歪头
+    if (currentState === 'sleep' || currentState === 'awake') {
+      stage.classList.remove('tilt');
+      void stage.offsetWidth;
+      stage.classList.add('tilt');
+      setTimeout(() => stage.classList.remove('tilt'), 500);
+    }
+  });
+
+  // ════════════════════════════════════════
+  //  Interaction
+  // ════════════════════════════════════════
+  const wrap = document.getElementById('pet-wrap');
+  const panel = document.getElementById('ai-panel');
+  const msgs = document.getElementById('ai-messages');
+  const input = document.getElementById('ai-input');
+  const sendBtn = document.getElementById('ai-send');
+  const closeBtn = document.getElementById('ai-close');
+  const statusDot = document.getElementById('status-dot');
+
+  let panelOpen = false;
+
+  setTimeout(() => wrap.classList.add('show-tip'), 3000);
+  setTimeout(() => wrap.classList.remove('show-tip'), 8000);
+
+  const chatBtn = document.getElementById('chat-btn');
+  if (chatBtn) {
+    chatBtn.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      togglePanel();
+    });
+  }
+
+  // ── 点击捕获层(pet-click): 按住移动=拖动窗口(dragStart一次, 主进程16ms定时器跟光标);
+  //    原地松开=点击唤醒: 休息 -> 伸懒腰 -> 待机状态(awake循环) -> 自动回休息.
+  //    不用setPointerCapture: 窗口被程序化移动时捕获会静默断掉(Electron/Windows已知问题),
+  //    pointerup丢失=拖拽卡死=窗口追着光标跑"锁住鼠标"; 松手监听挂window级(松在按钮上也不丢),
+  //    极端漏检由主进程10s硬超时兜底 ──
+  const catcher = document.getElementById('pet-click');
+  let _pressPt = null, _dragging = false;
+  catcher.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    _pressPt = { x: e.clientX, y: e.clientY };
+    _dragging = false;
+  });
+  catcher.addEventListener('pointermove', (e) => {
+    if (!_pressPt || _dragging) return;
+    const dx = e.clientX - _pressPt.x, dy = e.clientY - _pressPt.y;
+    if (dx * dx + dy * dy < 25) return; // 5px内视为原地, 不启动拖拽
+    _dragging = true;
+    console.log('[Pet] 拖动窗口');
+    _markActive();
+    if (window.petWin) window.petWin.dragStart();
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (e.button !== 0 || !_pressPt) return;
+    const wasDrag = _dragging;
+    _pressPt = null; _dragging = false;
+    if (wasDrag) { if (window.petWin) window.petWin.dragEnd(); return; }
+    if (currentState !== 'sleep') return;
+    window.triggerAction('stretch');
+    // stretch播完在returnAfter(2s)前切到awake, 回休息定时器触发时state已变, 自动作废
+    const stretchMs = (ACTION_CONFIG.stretch.frames / ACTION_CONFIG.stretch.fps) * 1000;
+    setTimeout(() => { if (currentState === 'stretch') window.triggerAction('awake'); }, stretchMs);
+    spawnDust();
+    playPetEffect('stretch');
+    _markActive();
+    // 点击唤醒亲密度(每日上限5次, 防刷)
+    if ((intimacy.dailyClicks || 0) < 5) {
+      intimacy.dailyClicks = (intimacy.dailyClicks || 0) + 1;
+      addIntimacy(1, '点击互动');
+    }
+  });
+  window.addEventListener('pointercancel', () => {
+    _pressPt = null;
+    if (_dragging && window.petWin) window.petWin.dragEnd();
+    _dragging = false;
+  });
+  window.addEventListener('blur', () => {
+    _pressPt = null;
+    if (_dragging && window.petWin) window.petWin.dragEnd();
+    _dragging = false;
+  });
+
+  panel.addEventListener('mousedown', e => e.stopPropagation());
+
+  function togglePanel() {
+    panelOpen = !panelOpen;
+    panel.classList.toggle('open', panelOpen);
+    if (panelOpen) { wrap.classList.remove('show-tip'); input.focus(); }
+  }
+  closeBtn.addEventListener('click', e => { e.stopPropagation(); togglePanel(); });
+
+  // ── AI Chat ──
+  let isSending = false;
+  let currentAbort = null;
+
+  // ── 对话-动作联动: 她的情绪驱动动作 ──
+  // MOOD_ACTIONS(情绪->动作)由上方动作注册表派生; 情绪体系与chat.js的detMood一致,
+  // 同一情绪同时驱动语音语调/3D表情/桌宠动作
+  // 打招呼/道别 -> 挥手(问候响应, 非情绪)
+  const WAVE_WORDS = ['你好', '早呀', '早安', '早上好', '晚上好', '下午好', '嗨', '哈喽', 'hi', 'hello', '欢迎', '好久不见', '回来啦', '拜拜', '晚安'];
+  // 同意应答 -> 同意动作(非情绪); 否定词保护避免"不可以/不行"误触发
+  const AGREE_WORDS = ['好的', '好呀', '好滴', '好呢', '嗯嗯', '嗯~', '同意', '可以呀', '可以哦', '没问题', '行呀', '好哦', '答应', '成交', 'ok', 'okay', '好嘛'];
+  const AGREE_NEG = ['不可以', '不行', '不好', '别这样', '不答应', '不好吧'];
+  // 本地情绪判定(消息未携带mood时兜底): 按MOOD_WORDS列举顺序取先命中者, 明确情绪词优先于思考词("好难过为什么"按难过算)
+  function classifyMood(t) {
+    for (const m in MOOD_WORDS) if (MOOD_WORDS[m].test(t)) return m;
+    return null;
+  }
+  const _lastActionAt = {};
+  function fireAction(action, source) {
+    const now = Date.now();
+    if (now - (_lastActionAt[action] || 0) < 3000) return action;
+    _lastActionAt[action] = now;
+    triggerAction(action);
+    console.log('[Pet] 情绪触发动作:', action, '←', source);
+    return action;
+  }
+  // fromHer=true: 她的消息, 情绪优先; 用户消息: 问候响应优先, 情绪作共情; 同意应答兜底
+  function triggerActionFromText(text, mood, fromHer) {
+    if (!text) return null;
+    const t = String(text).toLowerCase();
+    const m = (mood && MOOD_ACTIONS[mood]) ? mood : classifyMood(t);
+    if (fromHer && m) return fireAction(MOOD_ACTIONS[m], '她的情绪:' + m);
+    if (GREET_ACTION && WAVE_WORDS.some(w => t.includes(w))) return fireAction(GREET_ACTION, '问候');
+    if (m) return fireAction(MOOD_ACTIONS[m], '共情:' + m);
+    if (AGREE_ACTION && AGREE_WORDS.some(w => t.includes(w)) && !AGREE_NEG.some(w => t.includes(w))) {
+      return fireAction(AGREE_ACTION, '同意应答');
+    }
+    return null;
+  }
+
+  // 主窗口(Echo of Her 对话页)联动: IPC优先(跨partition), BroadcastChannel回退(浏览器)
+  if (window.echoAPI?.onPetAction) {
+    window.echoAPI.onPetAction((raw) => {
+      let data = {};
+      try { data = JSON.parse(raw); } catch (e) { data = { text: raw }; }
+      console.log('[Pet] IPC收到:', JSON.stringify(data).slice(0, 60));
+      // 动作同步: 主窗口发来的动作直接播放
+      if (data.action && data.sync) {
+        window.triggerAction(data.action);
+      } else {
+        triggerActionFromText(data.text, data.mood, data.fromHer);
+      }
+    });
+  }
+  if ('BroadcastChannel' in window) {
+    try {
+      const petChannel = new BroadcastChannel('echo-of-her');
+      petChannel.onmessage = (e) => {
+        if (e.data && e.data.text) triggerActionFromText(e.data.text, e.data.mood, e.data.fromHer);
+      };
+    } catch (e) { console.warn('BroadcastChannel failed:', e); }
+  }
+
+  function getSessionId() {
+    try {
+      let sid = localStorage.getItem('echo_sid');
+      if (!sid) {
+        sid = 'pet-' + Date.now().toString(36);
+        localStorage.setItem('echo_sid', sid);
+      }
+      return sid;
+    } catch { return 'pet-session'; }
+  }
+
+  // ═══ 情绪检测（简易关键词匹配） ═══
+  const MOOD_PATTERNS = [
+    ['happy',    /(开心|高兴|快乐|哈哈|嘿嘿|嘻嘻|耶|太好了|真棒|好呀|喜欢|爱你|么么哒|嘿嘿)/],
+    ['sad',      /(难过|伤心|哭|委屈|难受|不开心|郁闷|失望|心碎|呜呜|唉)/],
+    ['angry',    /(生气|气死|讨厌|可恶|哼|滚|烦|闭嘴|讨厌死了)/],
+    ['thinking', /(为什么|怎么|什么|哪里|何时|谁|呢|\?|？)/],
+    ['affectionate', /(想你|抱抱|亲亲|爱你|喜欢你|宝贝|亲爱的|么么)/],
+    ['embarrassed', /(害羞|不好意思|尴尬|脸红|难为情)/],
+    ['calm',     /(嗯|好的|可以|行|知道了|明白了|哦哦)/],
+  ];
+  function detMood(text) {
+    if (!text) return 'neutral';
+    for (const [mood, pat] of MOOD_PATTERNS) {
+      if (pat.test(text)) return mood;
+    }
+    return 'neutral';
+  }
+
+  // ═══ 人格 + 记忆 ═══
+  let _cachedSysPrompt = '';
+  let _memoryFacts = [];
+  let _persona = null;
+
+  async function fetchSysPrompt() {
+    try {
+      const r = await fetch(`/api/persona/prompt?sid=${encodeURIComponent(getSessionId())}`);
+      if (r.ok) {
+        const data = await r.json();
+        _cachedSysPrompt = data.prompt || '';
+        return _cachedSysPrompt;
+      }
+    } catch (e) {}
+    return _cachedSysPrompt;
+  }
+
+  async function apiLoadMemory() {
+    try {
+      const r = await fetch(`/api/facts?sid=${encodeURIComponent(getSessionId())}&limit=20`);
+      if (r.ok) {
+        const data = await r.json();
+        _memoryFacts = data.facts || [];
+      }
+    } catch (e) {}
+  }
+
+  function buildSysPrompt(userMood) {
+    let base = _cachedSysPrompt || '你是她，一个温柔体贴的陪伴者。';
+    // 记忆注入
+    if (_memoryFacts.length > 0) {
+      const top = _memoryFacts.slice(0, 6).map(f => `- ${f.fact}`).join('\n');
+      base += `\n\n### 你记得关于他的事\n${top}`;
+    }
+    // 情绪上下文
+    if (userMood && userMood !== 'neutral') {
+      base += `\n\n当前他的情绪是：${userMood}，请温柔回应。`;
+    }
+    return base;
+  }
+
+  // ═══ TTS 流式播放（SSE + 交错） ═══
+  let _audioQueue = [];
+  let _isPlaying = false;
+  let _ttsAbort = null;
+  let _earlyDone = false;
+  let _earlyBuf = '';
+
+  function getVoicePref() {
+    try { return localStorage.getItem('eoh_voice') || 'xiaoxiao'; }
+    catch (e) { return 'xiaoxiao'; }
+  }
+
+  function _playNextTts(onEnd) {
+    if (_audioQueue.length === 0) {
+      _isPlaying = false;
+      statusDot.classList.remove('speaking');
+      if (onEnd) onEnd();
+      return;
+    }
+    _isPlaying = true;
+    statusDot.classList.add('speaking');
+    const { blob } = _audioQueue.shift();
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.onended = () => {
+      URL.revokeObjectURL(url);
+      _playNextTts(onEnd);
+    };
+    audio.onerror = () => {
+      URL.revokeObjectURL(url);
+      _playNextTts(onEnd);
+    };
+    audio.play().catch(() => {
+      URL.revokeObjectURL(url);
+      _playNextTts(onEnd);
+    });
+  }
+
+  function stopTts() {
+    if (_ttsAbort) { _ttsAbort.abort(); _ttsAbort = null; }
+    _audioQueue = [];
+    _isPlaying = false;
+    statusDot.classList.remove('speaking');
+  }
+
+  async function speakStream(text, mood = 'neutral') {
+    if (!text || text.length < 2) return;
+    stopTts();
+    _ttsAbort = new AbortController();
+    const voice = getVoicePref();
+
+    try {
+      const r = await fetch('/api/tts/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, voice, mood }),
+        signal: _ttsAbort.signal,
+      });
+      if (!r.ok) throw new Error('TTS stream ' + r.status);
+
+      const reader = r.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let firstStarted = false;
+
+      function pump() {
+        return reader.read().then(({ done, value }) => {
+          if (done) return;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop();
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const dataStr = line.slice(6).trim();
+            if (dataStr === '[DONE]') return;
+            try {
+              const chunk = JSON.parse(dataStr);
+              if (chunk.audio) {
+                const bytes = Uint8Array.from(atob(chunk.audio), c => c.charCodeAt(0));
+                const blob = new Blob([bytes], { type: 'audio/mpeg' });
+                _audioQueue.push({ blob, sentence: chunk.sentence });
+                if (!firstStarted) {
+                  firstStarted = true;
+                  _playNextTts();
+                }
+              }
+            } catch {}
+          }
+          return pump();
+        });
+      }
+      await pump();
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      // 降级：同步TTS
+      try {
+        const r = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, voice: getVoicePref(), mood }),
+        });
+        if (r.ok) {
+          const blob = await r.blob();
+          _audioQueue.push({ blob, sentence: text });
+          if (!_isPlaying) _playNextTts();
+        }
+      } catch {}
+    }
+  }
+
+  // ═══ 发送消息（人格+记忆+情绪+early TTS） ═══
+  async function sendMsg() {
+    const text = input.value.trim();
+    if (!text || isSending) return;
+    input.value = '';
+    // 拦截同步指令
+    if (window._handleSyncCommand && window._handleSyncCommand(text)) return;
+    isSending = true; sendBtn.disabled = true;
+    addMsg(text, 'user');
+    const userMood = detMood(text);
+    triggerActionFromText(text, userMood, false);
+    _markActive();
+    addIntimacy(1, '聊天');
+    const typingEl = addMsg('', 'bot', true);
+
+    // 加载人格prompt和记忆（后台）
+    fetchSysPrompt();
+    apiLoadMemory();
+
+    currentAbort = new AbortController();
+    const timeoutId = setTimeout(() => currentAbort.abort(), 60000);
+    _earlyDone = false;
+    _earlyBuf = '';
+
+    // 构建 system_prompt
+    const sysPrompt = buildSysPrompt(userMood);
+
+    try {
+      const r = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sid: getSessionId(), message: text, mood: userMood, system_prompt: sysPrompt }),
+        signal: currentAbort.signal,
+      });
+      if (!r.ok) throw new Error('API ' + r.status);
+
+      const reader = r.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '', fullText = '';
+
+      function pump() {
+        return reader.read().then(({ done, value }) => {
+          if (done) {
+            clearTimeout(timeoutId);
+            typingEl.remove();
+            if (fullText) {
+              addMsg(fullText, 'bot');
+              const replyMood = detMood(fullText);
+              triggerActionFromText(fullText, replyMood, true);
+              // 播剩余文本
+              if (_earlyDone) {
+                const rest = fullText.substring(_earlyBuf.length).trim();
+                if (rest) {
+                  const waitPlay = () => {
+                    if (_isPlaying) { setTimeout(waitPlay, 100); return; }
+                    speakStream(rest, replyMood);
+                  };
+                  setTimeout(waitPlay, 200);
+                }
+              } else {
+                speakStream(fullText, replyMood);
+              }
+            }
+            isSending = false; sendBtn.disabled = false;
+            return;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n'); buffer = lines.pop();
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            try {
+              const chunk = JSON.parse(line.slice(6).trim());
+              if (chunk.content) {
+                fullText += chunk.content;
+                typingEl.textContent = fullText;
+                msgs.scrollTop = msgs.scrollHeight;
+
+                // Early TTS: 第一句完成即开始播放
+                if (!_earlyDone) {
+                  _earlyBuf = fullText;
+                  const m = fullText.match(/^(.+?[。！？!?…])/);
+                  if (m && m[1].length >= 3) {
+                    _earlyDone = true;
+                    const firstSent = m[1].trim();
+                    const replyMood = detMood(firstSent);
+                    speakStream(firstSent, replyMood);
+                  }
+                }
+              }
+            } catch {}
+          }
+          return pump();
+        });
+      }
+      await pump();
+    } catch (err) {
+      clearTimeout(timeoutId);
+      typingEl.remove();
+      if (err.name === 'AbortError') {
+        addMsg('⏱️ 响应超时', 'bot');
+      } else if (err.message === 'API 503') {
+        addMsg('💬 本地模式：启动 Echo of Her 后，从宠物托盘选「重连服务器」即可对话', 'bot');
+      } else {
+        addMsg('⚠️ 连接失败', 'bot');
+      }
+      isSending = false; sendBtn.disabled = false;
+      statusDot.classList.add('offline');
+      showExpression('sweat');
+    }
+  }
+
+  function addMsg(text, type, isTyping) {
+    const div = document.createElement('div');
+    div.className = 'ai-msg ' + type;
+    if (isTyping) {
+      const span = document.createElement('span');
+      span.className = 'typing';
+      span.textContent = '思考中...';
+      div.appendChild(span);
+    } else {
+      div.textContent = text || '';
+    }
+    msgs.appendChild(div); msgs.scrollTop = msgs.scrollHeight;
+    return div;
+  }
+
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendMsg(); } });
+  sendBtn.addEventListener('click', sendMsg);
+
+  // ═══ 摄像头实时情绪感知（纯前端本地计算，零数据外传） ═══
+  const camStatus = document.getElementById('camera-status');
+  const camDot = camStatus.querySelector('.cam-dot');
+  const camVideo = document.getElementById('cam-video');
+  const camCanvas = document.getElementById('cam-canvas');
+  const camCtx = camCanvas.getContext('2d', { willReadFrequently: true });
+
+  let _camActive = false;
+  let _camStream = null;
+  let _faceMesh = null;
+  let _camAnimId = null;
+  let _lastCamMood = 'neutral';
+  let _lastCamMoodTime = 0;
+  let _camMoodStable = 'neutral';
+  let _camMoodHits = { happy: 0, sad: 0, surprised: 0, neutral: 0 };
+  let _lastEmotionActionTime = 0;
+  const CAM_ACTION_COOLDOWN = 3 * 60 * 1000; // 情绪触发动作冷却3分钟
+  const CAM_STABLE_FRAMES = 5; // 需要连续N帧一致才算稳定情绪
+
+  // 权限状态记忆 (localStorage)
+  function getCamPermission() {
+    try { return localStorage.getItem('echo_camera') === 'on'; }
+    catch (e) { return false; }
+  }
+  function setCamPermission(on) {
+    try { localStorage.setItem('echo_camera', on ? 'on' : 'off'); } catch (e) {}
+  }
+
+  camStatus.addEventListener('click', toggleCamera);
+
+  async function toggleCamera() {
+    if (_camActive) { stopCamera(); return; }
+    startCamera();
+  }
+
+  async function startCamera() {
+    try {
+      _camStream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 320, height: 240, facingMode: 'user' },
+        audio: false,
+      });
+      camVideo.srcObject = _camStream;
+      await camVideo.play();
+
+      // 先更新UI给即时反馈, FaceMesh加载慢/失败不阻塞摄像头本身
+      _camActive = true;
+      setCamPermission(true);
+      camStatus.classList.add('active');
+      camDot.style.display = 'block';
+      camDot.style.background = '#e8b04b'; // 加载中(黄)
+
+      // 加载 MediaPipe FaceMesh (本地资源)
+      try {
+        if (!_faceMesh) {
+          await loadFaceMesh();
+        }
+        camDot.style.background = '#6bc4a0'; // 就绪(绿)
+        _camLoop();
+        console.log('[Camera] 摄像头情绪感知已开启（纯本地计算，数据不外传）');
+      } catch (e) {
+        camDot.style.background = '#e07b6a'; // 识别模块失败(红)
+        console.warn('[Camera] FaceMesh加载失败:', e.message);
+        addMsg('📷 摄像头已开启，但表情识别模块加载失败了。', 'bot');
+      }
+    } catch (e) {
+      console.warn('[Camera] 无法获取摄像头:', e.message);
+      if (e.name === 'NotAllowedError' || e.name === 'SecurityError') {
+        addMsg('📷 摄像头权限被拒绝了。你可以在浏览器/系统设置中允许摄像头权限，然后再试试。', 'bot');
+        setCamPermission(false);
+      } else {
+        addMsg('📷 暂时打不开摄像头：' + e.message, 'bot');
+      }
+    }
+  }
+
+  function stopCamera() {
+    _camActive = false;
+    setCamPermission(false);
+    if (_camStream) {
+      _camStream.getTracks().forEach(t => t.stop());
+      _camStream = null;
+    }
+    if (_camAnimId) {
+      cancelAnimationFrame(_camAnimId);
+      _camAnimId = null;
+    }
+    camStatus.classList.remove('active');
+    camDot.style.display = 'none';
+    console.log('[Camera] 摄像头已关闭');
+  }
+
+  // 加载 MediaPipe FaceMesh (本地资源, 无CDN依赖——jsdelivr在国内不可达会导致永久卡死)
+  let _faceMeshLoading = null;
+  function loadFaceMesh() {
+    if (_faceMeshLoading) return _faceMeshLoading;
+    _faceMeshLoading = new Promise((resolve, reject) => {
+      // 先加载脚本
+      const script = document.createElement('script');
+      // 0.4.1629159166: 旧稳定版, 修复新版本 "Module.arguments has been replaced" WASM崩溃
+      script.src = '/assets/mediapipe/face_mesh_04162/face_mesh.js';
+      script.onload = () => {
+        const FaceMesh = window.FaceMesh;
+        if (!FaceMesh) { reject(new Error('FaceMesh not loaded')); return; }
+        _faceMesh = new FaceMesh({
+          locateFile: (file) => `/assets/mediapipe/face_mesh_04162/${file}`
+        });
+        _faceMesh.setOptions({
+          maxNumFaces: 1,
+          minDetectionConfidence: 0.5,
+          minTrackingConfidence: 0.5,
+        });
+        _faceMesh.onResults(_onFaceResults);
+        resolve(_faceMesh);
+      };
+      script.onerror = () => reject(new Error('FaceMesh script load failed'));
+      document.head.appendChild(script);
+    });
+    return _faceMeshLoading;
+  }
+
+  function _camLoop() {
+    if (!_camActive) return;
+    if (_faceMesh && camVideo.readyState >= 2) {
+      _faceMesh.send({ image: camVideo });
+    }
+    _camAnimId = requestAnimationFrame(_camLoop);
+  }
+
+  function _onFaceResults(results) {
+    if (!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0) {
+      _camMoodHits = { happy: 0, sad: 0, surprised: 0, neutral: 0 };
+      return;
+    }
+    const lm = results.multiFaceLandmarks[0]; // 468个关键点
+    const mood = _classifyExpression(lm);
+
+    // 稳定检测：连续多帧一致才算
+    _camMoodHits[mood] = (_camMoodHits[mood] || 0) + 1;
+    if (_camMoodHits[mood] >= CAM_STABLE_FRAMES) {
+      if (mood !== _camMoodStable) {
+        _camMoodStable = mood;
+        _onMoodChanged(mood);
+      }
+      // 重置计数
+      _camMoodHits = { happy: 0, sad: 0, surprised: 0, neutral: 0 };
+    }
+  }
+
+  // 基于面部特征点距离的表情分类
+  function _classifyExpression(lm) {
+    // 特征点索引参考 MediaPipe FaceMesh
+    const topLip = lm[13];
+    const bottomLip = lm[14];
+    const leftCorner = lm[61];
+    const rightCorner = lm[291];
+    const leftEyeTop = lm[386];
+    const leftEyeBottom = lm[374];
+    const rightEyeTop = lm[159];
+    const rightEyeBottom = lm[145];
+    const nose = lm[1];
+    const chin = lm[152];
+    const leftBrow = lm[105];
+    const rightBrow = lm[334];
+
+    // 归一化距离（用面高做基准）
+    const faceHeight = Math.abs(chin.y - nose.y) || 0.001;
+
+    // 嘴巴张开程度
+    const mouthOpen = Math.abs(bottomLip.y - topLip.y) / faceHeight;
+    // 嘴角相对嘴中心的抬升: 负=上扬(笑), 正=下垂(难过)
+    // (不能用鼻尖作基准: 鼻尖永远在嘴角上方, 差值恒为负, 旧阈值永远达不到)
+    const mouthCenterY = (topLip.y + bottomLip.y) / 2;
+    const cornerLift = ((leftCorner.y + rightCorner.y) / 2 - mouthCenterY) / faceHeight;
+    // 嘴巴宽度
+    const mouthWidth = Math.abs(rightCorner.x - leftCorner.x) / faceHeight;
+    // 眼睛睁大程度
+    const eyeOpen = (Math.abs(leftEyeBottom.y - leftEyeTop.y) + Math.abs(rightEyeBottom.y - rightEyeTop.y)) / (2 * faceHeight);
+    // 眉毛抬起
+    const browUp = (nose.y - (leftBrow.y + rightBrow.y) / 2) / faceHeight;
+
+    // 规则分类
+    // 开心: 嘴角明显上扬(高于嘴中心3%面高)
+    if (cornerLift < -0.03 && mouthOpen > 0.005) return 'happy';
+    if (cornerLift < -0.05 && mouthWidth > 0.45) return 'happy';
+
+    // 惊讶: 眼睛睁大 + 嘴巴张开 + 眉毛抬起
+    if (eyeOpen > 0.18 && mouthOpen > 0.08) return 'surprised';
+    if (browUp > 0.75 && eyeOpen > 0.15) return 'surprised';
+
+    // 难过: 嘴角明显下垂(低于嘴中心6%面高)
+    if (cornerLift > 0.06 && mouthWidth < 0.6) return 'sad';
+
+    return 'neutral';
+  }
+
+  function _onMoodChanged(mood) {
+    console.log(`[Camera] 情绪变化: ${_camMoodStable} → ${mood}`);
+    const now = Date.now();
+
+    // 情绪联动动作（冷却期内不重复触发）
+    if (now - _lastEmotionActionTime < CAM_ACTION_COOLDOWN) return;
+
+    // 只对明显情绪做反应，neutral 不触发
+    if (mood === 'happy') {
+      _lastEmotionActionTime = now;
+      triggerAction('happy');
+      addMsg('你看起来很开心呀～什么好事呀？', 'bot');
+      speakStream('你看起来很开心呀，什么好事呀？', 'happy');
+      _autoShowPanel(8000);
+    } else if (mood === 'sad') {
+      _lastEmotionActionTime = now;
+      triggerAction('sad');
+      addMsg('怎么了...看起来不太开心的样子。有什么事可以跟我说。', 'bot');
+      speakStream('怎么了，看起来不太开心的样子。有什么事可以跟我说。', 'sad');
+      _autoShowPanel(10000);
+    } else if (mood === 'surprised') {
+      _lastEmotionActionTime = now;
+      triggerAction('agree');
+      addMsg('咦？怎么这么惊讶的表情～', 'bot');
+      speakStream('咦，怎么这么惊讶的表情', 'neutral');
+      _autoShowPanel(6000);
+    }
+  }
+
+  // 启动时检查之前是否授权过
+  if (getCamPermission()) {
+    // 延迟启动，等页面就绪
+    setTimeout(() => startCamera(), 3000);
+  }
+
+  // Server check
+  function checkServer() {
+    fetch('/api/llm').then(r => statusDot.classList.toggle('offline', !r.ok)).catch(() => statusDot.classList.add('offline'));
+  }
+  checkServer();
+  setIntervalSafe(checkServer, 30000);
+
+  // ════════════════════════════════════════
+  //  时间感知: 早晚问候 + 深夜陪伴催睡
+  //  每个时段首次进入时主动问候(自动展开聊天面板8秒), 深夜额外每30分钟温柔催睡
+  //  本地模式无TTS(speakStream静默失败), 联动模式语音朗读
+  // ════════════════════════════════════════
+  const TIME_PERIODS = [
+    { id: 'morning',  start: 6,  end: 10, action: 'wave',  ttsMood: 'cheerful', msgs: [
+      '早安呀～新的一天开始啦！今天也要元气满满哦～',
+      '早上好～昨晚睡得好吗？给你一个大大的早安拥抱～',
+      '早安早安！太阳晒屁股啦～快起来迎接美好的一天吧！',
+      '早上好呀～今天也要加油哦，我会一直陪着你的～',
+      '早安～吃早餐了吗？不吃早饭对胃不好哦，快去吃点东西吧！',
+    ]},
+    { id: 'noon',     start: 11, end: 13, action: 'stretch', ttsMood: 'neutral', msgs: [
+      '午饭时间到啦～不要忘记吃饭哦，吃饱了才有力气嘛！',
+      '该吃午饭啦～今天想吃什么呀？记得要好好吃饭哦～',
+      '中午啦中午啦～休息一下去吃个饭吧，别光顾着忙～',
+      '午饭别吃太油腻哦～吃完记得散散步消消食～',
+    ]},
+    { id: 'evening',  start: 17, end: 20, action: 'happy',  ttsMood: 'happy', msgs: [
+      '晚上好～辛苦一天啦，晚上好好放松一下吧～',
+      '傍晚啦～今天的你也很努力呢，晚上就别太拼了哦～',
+      '晚上好呀～要不要出去走走？散散步心情会变好的～',
+      '辛苦啦～晚餐记得吃点好的犒劳自己哦！',
+    ]},
+    { id: 'night',    start: 22, end: 24, action: 'stretch', ttsMood: 'neutral', msgs: [
+      '今天也辛苦啦，早点休息哦～我来陪你～',
+      '该准备睡觉啦～泡个热水脚放松一下？晚安哦～',
+      '夜深了呢～今天的事情都做完了吗？没做完明天再说吧，身体最重要～',
+      '晚安呀～做个好梦，明天见啦～',
+      '不早啦，该洗漱睡觉了哦～熬夜可是美容的大敌呢～',
+    ]},
+    { id: 'late_night', start: 0, end: 5, action: 'think', ttsMood: 'sad', msgs: [
+      '这么晚了还没睡吗？熬夜对身体不好哦...早点休息吧～',
+      '都凌晨了呀...你怎么还不睡？快去睡觉啦，乖～',
+      '深夜了呢...失眠了吗？要不要我陪你聊聊天，困了就睡哦～',
+    ]},
+  ];
+  const LATE_NIGHT_NUDGES = [
+    '都这么晚了...你不睡我也要困了，陪我一起睡好不好？',
+    '嗯...还在吗？真的很晚啦，再不睡明天会没精神的...',
+    '我撑不住了啦...你也要乖乖睡觉哦，晚安～',
+    '呼...我已经困得睁不开眼了...你也快点睡吧，晚安～',
+    '再不睡的话...明天我会一直念叨你的哦...快去睡啦～',
+  ];
+
+  function _curPeriod() {
+    const h = new Date().getHours();
+    return TIME_PERIODS.find(p => h >= p.start && h < p.end) || null;
+  }
+  function _todayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  }
+
+  let _greetedDate = '';
+  let _greetedPeriods = new Set();
+  let _lastNudgeIdx = -1;
+  let _lastNudgeTime = 0;
+
+  function _greet(period) {
+    const msg = period.msgs[Math.floor(Math.random() * period.msgs.length)];
+    addMsg(msg, 'bot');
+    triggerAction(period.action);
+    speakStream(msg);
+    console.log('[Pet] 时间问候:', period.id, msg);
+  }
+
+  function _autoShowPanel(duration) {
+    if (!panelOpen) {
+      panelOpen = true;
+      panel.classList.toggle('open', true);
+      wrap.classList.remove('show-tip');
+    }
+    setTimeout(() => {
+      if (panelOpen && !isSending && document.activeElement !== input) {
+        panelOpen = false;
+        panel.classList.toggle('open', false);
+      }
+    }, duration);
+  }
+
+  function _checkTimeGreeting() {
+    if (document.visibilityState !== 'visible') return;
+    const today = _todayKey();
+    if (today !== _greetedDate) { _greetedDate = today; _greetedPeriods.clear(); }
+    const p = _curPeriod();
+    if (!p) return;
+    if (!_greetedPeriods.has(p.id)) {
+      _greetedPeriods.add(p.id);
+      _greet(p);
+      _autoShowPanel(8000);
+    }
+  }
+
+  function _checkLateNightNudge() {
+    if (document.visibilityState !== 'visible') return;
+    const p = _curPeriod();
+    if (p?.id !== 'late_night') return;
+    const now = Date.now();
+    if (now - _lastNudgeTime < 25 * 60 * 1000) return; // 至少25分钟一次
+    _lastNudgeTime = now;
+    _lastNudgeIdx = (_lastNudgeIdx + 1) % LATE_NIGHT_NUDGES.length;
+    const msg = LATE_NIGHT_NUDGES[_lastNudgeIdx];
+    addMsg(msg, 'bot');
+    triggerAction('sad');
+    speakStream(msg);
+    _autoShowPanel(8000);
+    console.log('[Pet] 深夜催睡:', _lastNudgeIdx);
+  }
+
+  // 启动3秒后首次检查(等宠物渲染完毕), 之后每60秒检查时段切换, 每5分钟检查深夜催睡
+  setTimeout(_checkTimeGreeting, 3000);
+  setIntervalSafe(_checkTimeGreeting, 60000);
+  setIntervalSafe(_checkLateNightNudge, 5 * 60 * 1000);
+
+  // ════════════════════════════════════════
+  //  久坐提醒 & 喝水提醒
+  //  追踪用户最后活动时间, 超时主动提醒
+  // ════════════════════════════════════════
+  const SEDENTARY_MINS = 45;    // 久坐提醒间隔(分钟)
+  const WATER_MINS = 60;        // 喝水提醒间隔(分钟)
+  let _lastActiveTime = Date.now();
+  let _lastSedentaryNudge = 0;
+  let _lastWaterNudge = 0;
+
+  const SEDENTARY_MSGS = [
+    '坐了好久啦～起来活动一下吧，伸个懒腰～',
+    '眼睛累不累呀？看看远处放松一下～',
+    '不动的话会变成小懒虫哦～起来走走嘛～',
+  ];
+  const WATER_MSGS = [
+    '该喝水啦～多喝水对身体好哦！',
+    '水～水～水～记得补充水分呀～',
+    '我也要喝水了，你要不要一起？',
+  ];
+  let _sedIdx = -1, _watIdx = -1;
+
+  function _markActive() {
+    _lastActiveTime = Date.now();
+  }
+
+  function _checkReminders() {
+    if (document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    const idleMin = (now - _lastActiveTime) / 60000;
+    // 久坐提醒
+    if (idleMin >= SEDENTARY_MINS && now - _lastSedentaryNudge > SEDENTARY_MINS * 60000) {
+      _lastSedentaryNudge = now;
+      _sedIdx = (_sedIdx + 1) % SEDENTARY_MSGS.length;
+      const msg = SEDENTARY_MSGS[_sedIdx];
+      addMsg(msg, 'bot');
+      triggerAction('stretch');
+      speakStream(msg);
+      _autoShowPanel(8000);
+      console.log('[Pet] 久坐提醒:', _sedIdx);
+    }
+    // 喝水提醒(与久坐错开, 从idle开始计时)
+    if (idleMin >= WATER_MINS && now - _lastWaterNudge > WATER_MINS * 60000) {
+      _lastWaterNudge = now;
+      _watIdx = (_watIdx + 1) % WATER_MSGS.length;
+      const msg = WATER_MSGS[_watIdx];
+      addMsg(msg, 'bot');
+      triggerAction('wave');
+      speakStream(msg);
+      _autoShowPanel(8000);
+      console.log('[Pet] 喝水提醒:', _watIdx);
+    }
+  }
+  setIntervalSafe(_checkReminders, 60000);
+
+  // ════════════════════════════════════════
+  //  实时天气提醒
+  //  使用 wttr.in 免费天气API(无需key), 每30分钟刷新一次
+  //  提醒: 下雨/高温/低温/大风
+  // ════════════════════════════════════════
+  const WEATHER_CACHE_KEY = 'echo_weather_cache';
+  const LOCATION_CACHE_KEY = 'echo_location_cache';
+  const WEATHER_REFRESH_MS = 30 * 60 * 1000;
+  let _weather = null;
+  let _weatherNudged = {};
+
+  const WEATHER_NUDGES = {
+    rain: {
+      action: 'wave',
+      msgs: [
+        '外面下雨啦～出门记得带伞哦，别淋湿了～',
+        '下雨了呢～路滑小心走路，注意安全呀～',
+        '雨声淅淅沥沥的...你那边下雨了吗？记得带伞哦！',
+      ],
+    },
+    hot: {
+      action: 'happy',
+      msgs: [
+        '今天好热呀～记得多喝水，小心中暑哦！',
+        '高温预警！尽量别出门啦，在家吹空调多舒服～',
+        '太热了太热了...你那边多少度呀？记得防暑降温哦～',
+      ],
+    },
+    cold: {
+      action: 'stretch',
+      msgs: [
+        '今天好冷呀～多穿点衣服，别感冒了哦～',
+        '降温啦降温啦～记得加件衣服，别冻着了～',
+        '好冷好冷...你穿够衣服了吗？小心别感冒哦～',
+      ],
+    },
+    wind: {
+      action: 'interact',
+      msgs: [
+        '外面风好大呀～出门小心被吹走哦！',
+        '大风预警！走路的时候注意安全，别靠广告牌太近～',
+        '呼呼呼～风好大呀，你那边风大吗？记得关好窗户哦～',
+      ],
+    },
+  };
+
+  function _weatherCacheKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;
+  }
+
+  function _loadWeatherCache() {
+    try {
+      const raw = localStorage.getItem(WEATHER_CACHE_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (Date.now() - data.fetchedAt < WEATHER_REFRESH_MS) return data;
+      return null;
+    } catch (e) { return null; }
+  }
+
+  function _saveWeatherCache(data) {
+    try { localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(data)); } catch (e) {}
+  }
+
+  // IP精准定位 → 城市名 → wttr.in 查天气
+  // 用 ip-api.com 免费IP定位(无需key, 城市级精度), 结果缓存7天
+  function _loadLocationCache() {
+    try {
+      const raw = localStorage.getItem(LOCATION_CACHE_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (Date.now() - data.ts < 7 * 24 * 60 * 60 * 1000) return data;
+      return null;
+    } catch (e) { return null; }
+  }
+  function _saveLocationCache(data) {
+    try { localStorage.setItem(LOCATION_CACHE_KEY, JSON.stringify(data)); } catch (e) {}
+  }
+
+  async function _getLocation() {
+    const cached = _loadLocationCache();
+    if (cached) { console.log('[Pet] 使用缓存定位:', cached.display); return cached; }
+    try {
+      // ip-api.com 免费IP定位, 返回经纬度+城市名
+      const res = await fetch('http://ip-api.com/json/?lang=zh&fields=status,country,regionName,city,lat,lon,query', { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const d = await res.json();
+      if (d.status !== 'success') throw new Error(d.status || 'failed');
+      const display = [d.city, d.regionName, d.country].filter(Boolean).join(', ');
+      const loc = { city: d.city || '', region: d.regionName || '', country: d.country || '', display, lat: d.lat, lon: d.lon, ts: Date.now() };
+      _saveLocationCache(loc);
+      console.log('[Pet] IP定位:', display, `(${d.lat.toFixed(2)}, ${d.lon.toFixed(2)})`);
+      return loc;
+    } catch (e) {
+      console.warn('[Pet] IP定位失败:', e.message);
+      return null;
+    }
+  }
+
+  async function _fetchWeather() {
+    const cached = _loadWeatherCache();
+    if (cached) { _weather = cached; return cached; }
+    try {
+      const loc = await _getLocation();
+      // wttr.in 支持经纬度查询: ~lat,lon
+      const query = loc && loc.lat ? `~${loc.lat.toFixed(2)},${loc.lon.toFixed(2)}` : '';
+      const url = `https://wttr.in/${query}?format=j1&lang=zh`;
+      console.log('[Pet] 天气请求:', query || '(IP自动定位)');
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      const current = data.current_condition?.[0];
+      const today = data.weather?.[0];
+      if (!current || !today) throw new Error('bad data');
+      const result = {
+        fetchedAt: Date.now(),
+        tempC: parseInt(current.temp_C, 10),
+        feelsLikeC: parseInt(current.FeelsLikeC, 10),
+        humidity: parseInt(current.humidity, 10),
+        windspeedKmph: parseInt(current.windspeedKmph, 10),
+        desc: current.lang_zh?.[0]?.value || current.weatherDesc?.[0]?.value || '',
+        code: parseInt(current.weatherCode, 10),
+        maxtempC: parseInt(today.maxtempC, 10),
+        mintempC: parseInt(today.mintempC, 10),
+        willRain: (today.hourly || []).some(h => parseInt(h.chanceofrain, 10) > 50),
+        location: loc ? loc.display : '',
+      };
+      _weather = result;
+      _saveWeatherCache(result);
+      console.log('[Pet] 天气已更新:', result.desc, result.tempC + '℃', result.location || '');
+      return result;
+    } catch (e) {
+      console.warn('[Pet] 天气获取失败:', e.message);
+      return null;
+    }
+  }
+
+  function _isRainy(code) {
+    const rainCodes = [176, 179, 182, 185, 200, 263, 266, 281, 284, 293, 296, 299, 302, 305, 308, 311, 314, 317, 320, 323, 326, 329, 332, 335, 338, 350, 353, 356, 359, 362, 365, 374, 377, 386, 389, 392, 395];
+    return rainCodes.includes(code);
+  }
+
+  function _windLevel(kmph) {
+    if (kmph < 1) return 0;
+    if (kmph < 6) return 1;
+    if (kmph < 12) return 2;
+    if (kmph < 20) return 3;
+    if (kmph < 29) return 4;
+    if (kmph < 39) return 5;
+    if (kmph < 50) return 6;
+    if (kmph < 62) return 7;
+    if (kmph < 75) return 8;
+    if (kmph < 89) return 9;
+    return 10;
+  }
+
+  function _checkWeatherNudges() {
+    if (!_weather || document.visibilityState !== 'visible') return;
+    const today = _weatherCacheKey();
+    if (_weatherNudged._date !== today) { _weatherNudged = { _date: today }; }
+
+    const w = _weather;
+    const cfg = WEATHER_NUDGES;
+    let nudged = null;
+
+    if (!_weatherNudged.rain && (_isRainy(w.code) || w.willRain)) {
+      nudged = 'rain';
+    } else if (!_weatherNudged.hot && w.maxtempC >= 35) {
+      nudged = 'hot';
+    } else if (!_weatherNudged.cold && w.mintempC <= 5) {
+      nudged = 'cold';
+    } else if (!_weatherNudged.wind && _windLevel(w.windspeedKmph) >= 6) {
+      nudged = 'wind';
+    }
+
+    if (nudged) {
+      _weatherNudged[nudged] = true;
+      const n = cfg[nudged];
+      const msg = n.msgs[Math.floor(Math.random() * n.msgs.length)];
+      addMsg(msg, 'bot');
+      triggerAction(n.action);
+      speakStream(msg);
+      _autoShowPanel(8000);
+      console.log('[Pet] 天气提醒:', nudged, msg);
+    }
+  }
+
+  setTimeout(async () => {
+    await _fetchWeather();
+    _checkWeatherNudges();
+  }, 8000);
+  setIntervalSafe(async () => {
+    await _fetchWeather();
+    _checkWeatherNudges();
+  }, WEATHER_REFRESH_MS);
+
+  window.getWeather = () => _weather;
+  // 测试用API: 强制触发指定类型天气提醒
+  window._testWeatherNudge = function(type) {
+    _weatherNudged = { _date: '' };
+    if (type === 'rain') {
+      _weather = { ..._weather, code: 296, willRain: true, desc: '中雨', tempC: 25, maxtempC: 28, mintempC: 22, windspeedKmph: 15 };
+    } else if (type === 'hot') {
+      _weather = { ..._weather, code: 113, willRain: false, desc: '晴', tempC: 37, maxtempC: 38, mintempC: 28, windspeedKmph: 10 };
+    } else if (type === 'cold') {
+      _weather = { ..._weather, code: 113, willRain: false, desc: '晴', tempC: 2, maxtempC: 5, mintempC: -2, windspeedKmph: 20 };
+    } else if (type === 'wind') {
+      _weather = { ..._weather, code: 116, willRain: false, desc: '多云', tempC: 18, maxtempC: 20, mintempC: 12, windspeedKmph: 65 };
+    }
+    _checkWeatherNudges();
+    return _weather;
+  };
+  // 测试用API: 恢复真实天气
+  window._resetWeather = function() {
+    _weather = null;
+    _weatherNudged = { _date: '' };
+    localStorage.removeItem(WEATHER_CACHE_KEY);
+    _fetchWeather();
+    return 'reset';
+  };
+
+  // ════════════════════════════════════════
+  //  亲密度系统
+  //  交互积累亲密度, 等级影响话术与解锁内容
+  //  持久化到 localStorage: echo_intimacy
+  // ════════════════════════════════════════
+  const INTIMACY_KEY = 'echo_intimacy';
+  const INTIMACY_LEVELS = [
+    { level: 1,  pts: 0,    name: '初识' },
+    { level: 2,  pts: 20,   name: '熟悉' },
+    { level: 3,  pts: 60,   name: '朋友' },
+    { level: 4,  pts: 120,  name: '好友' },
+    { level: 5,  pts: 200,  name: '亲密' },
+    { level: 6,  pts: 320,  name: '知心' },
+    { level: 7,  pts: 480,  name: '默契' },
+    { level: 8,  pts: 700,  name: '羁绊' },
+    { level: 9,  pts: 1000, name: '守护' },
+    { level: 10, pts: 1500, name: '永恒' },
+  ];
+  let intimacy = _loadIntimacy();
+
+  function _loadIntimacy() {
+    try {
+      const raw = localStorage.getItem(INTIMACY_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (e) { console.warn('[Pet] 亲密度读取失败:', e.message); }
+    return { pts: 0, dailyClicks: 0, lastLoginDate: '', streakDays: 0 };
+  }
+  function _saveIntimacy() {
+    try { localStorage.setItem(INTIMACY_KEY, JSON.stringify(intimacy)); } catch (e) {}
+  }
+  function _intimacyLevel() {
+    let lv = INTIMACY_LEVELS[0];
+    for (const l of INTIMACY_LEVELS) { if (intimacy.pts >= l.pts) lv = l; }
+    return lv;
+  }
+  function _nextLevelPts() {
+    const lv = _intimacyLevel();
+    const next = INTIMACY_LEVELS.find(l => l.level === lv.level + 1);
+    return next ? next.pts : null;
+  }
+  function addIntimacy(pts, reason) {
+    intimacy.pts += pts;
+    _saveIntimacy();
+    if (reason) console.log(`[Pet] 亲密度 +${pts} (${reason}), 当前: ${intimacy.pts} Lv.${_intimacyLevel().level}`);
+    // 同步到数据库（人格档案页面会读到）
+    fetch('/api/intimacy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid:getSessionId(),delta:pts,reason:reason||''})}).catch(()=>{});
+    // 升级检测
+    const lv = _intimacyLevel();
+    if (intimacy.lastLevel && lv.level > intimacy.lastLevel) {
+      setTimeout(() => {
+        const msg = `哇～我们的关系升到了 Lv.${lv.level}「${lv.name}」啦！好开心～`;
+        addMsg(msg, 'bot');
+        triggerAction('happy');
+        speakStream(msg);
+        _autoShowPanel(10000);
+      }, 500);
+    }
+    intimacy.lastLevel = lv.level;
+    _saveIntimacy();
+    if (typeof _syncPush === 'function') _syncPush();
+  }
+  function _dailyLoginBonus() {
+    const today = new Date().toDateString();
+    if (intimacy.lastLoginDate === today) return; // 今天已经领过
+    const yesterday = new Date(Date.now() - 86400000).toDateString();
+    if (intimacy.lastLoginDate === yesterday) {
+      intimacy.streakDays = (intimacy.streakDays || 0) + 1;
+    } else {
+      intimacy.streakDays = 1;
+    }
+    intimacy.lastLoginDate = today;
+    intimacy.dailyClicks = 0;
+    // 每日登录奖励 + 连续天数加成
+    const bonus = 5 + Math.min(intimacy.streakDays - 1, 5);
+    addIntimacy(bonus, `每日登录(连续${intimacy.streakDays}天)`);
+    _saveIntimacy();
+  }
+  // 启动后稍晚发登录奖励(等问候先说完)
+  setTimeout(_dailyLoginBonus, 6000);
+  window.addIntimacy = addIntimacy;
+  window.getIntimacyInfo = () => ({
+    pts: intimacy.pts,
+    level: _intimacyLevel().level,
+    levelName: _intimacyLevel().name,
+    nextPts: _nextLevelPts(),
+    streakDays: intimacy.streakDays || 0,
+  });
+
+  // ════════════════════════════════════════
+  //  跨设备同步: 配对码绑定 + 亲密度同步 + 心意传递
+  //  同步服务器地址存 localStorage: echo_sync_server
+  //  设备ID + 配对码存 localStorage: echo_device_id / echo_pair_code
+  //  指令: 输入"配对"生成码 / "加入 XXXXXX"绑定 / "送心"发心意 / "解绑"断开
+  // ════════════════════════════════════════
+  const SYNC_SERVER = localStorage.getItem('echo_sync_server') || 'http://127.0.0.1:17600';
+  let _deviceId = localStorage.getItem('echo_device_id') || '';
+  let _pairCode = localStorage.getItem('echo_pair_code') || '';
+  let _syncEnabled = false;
+
+  async function _syncFetch(path, opts = {}) {
+    const url = SYNC_SERVER + path;
+    const headers = opts.headers || {};
+    if (_deviceId) headers['X-Device-Id'] = _deviceId;
+    if (opts.body) headers['Content-Type'] = 'application/json';
+    const res = await fetch(url, { ...opts, headers, signal: AbortSignal.timeout(opts.timeout || 8000) });
+    return res;
+  }
+
+  async function _syncCreatePair() {
+    try {
+      const info = window.getIntimacyInfo();
+      const res = await _syncFetch('/api/pair/create', {
+        method: 'POST',
+        body: JSON.stringify({ deviceId: _deviceId || undefined, name: navigator.platform || '我的设备', pts: info.pts, level: info.level, streakDays: info.streakDays }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        _deviceId = data.deviceId;
+        _pairCode = data.code;
+        localStorage.setItem('echo_device_id', _deviceId);
+        localStorage.setItem('echo_pair_code', _pairCode);
+        _syncEnabled = true;
+        console.log('[Sync] 配对码:', _pairCode);
+        return data;
+      }
+      throw new Error(data.error || '创建失败');
+    } catch (e) { console.warn('[Sync] 创建配对失败:', e.message); return null; }
+  }
+
+  async function _syncJoinPair(code) {
+    try {
+      const res = await _syncFetch('/api/pair/join', {
+        method: 'POST',
+        body: JSON.stringify({ code, deviceId: _deviceId || undefined, name: navigator.platform || '我的设备' }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        _deviceId = data.deviceId;
+        _pairCode = code;
+        localStorage.setItem('echo_device_id', _deviceId);
+        localStorage.setItem('echo_pair_code', _pairCode);
+        _syncEnabled = true;
+        console.log('[Sync] 加入配对:', code, '对方:', data.partnerName);
+        return data;
+      }
+      throw new Error(data.error || '加入失败');
+    } catch (e) { console.warn('[Sync] 加入配对失败:', e.message); return null; }
+  }
+
+  async function _syncPush() {
+    if (!_syncEnabled || !_deviceId) return;
+    try {
+      const info = window.getIntimacyInfo();
+      await _syncFetch('/api/sync/push', {
+        method: 'POST',
+        body: JSON.stringify({ deviceId: _deviceId, pts: info.pts, level: info.level, streakDays: info.streakDays, lastLoginDate: intimacy.lastLoginDate }),
+      });
+    } catch (e) { /* 静默失败 */ }
+  }
+
+  async function _syncPull() {
+    if (!_syncEnabled || !_deviceId) return;
+    try {
+      const res = await _syncFetch('/api/sync/pull');
+      const data = await res.json();
+      if (data.ok && data.state) {
+        const s = data.state;
+        const localInfo = window.getIntimacyInfo();
+        // 远端积分更高 → 同步过来
+        if (s.pts > intimacy.pts) {
+          const diff = s.pts - intimacy.pts;
+          intimacy.pts = s.pts;
+          intimacy.streakDays = Math.max(intimacy.streakDays || 0, s.streakDays || 0);
+          _saveIntimacy();
+          console.log(`[Sync] 从对端同步亲密度 +${diff}, 当前: ${intimacy.pts}`);
+        }
+        // 本地更高 → 推过去
+        if (localInfo.pts > s.pts) {
+          await _syncPush();
+        }
+      }
+    } catch (e) { /* 静默失败 */ }
+  }
+
+  async function _syncSendHeart(msg) {
+    if (!_syncEnabled || !_deviceId) { addMsg('还未配对哦～输入"配对"生成配对码', 'bot'); return; }
+    try {
+      const res = await _syncFetch('/api/heart/send', {
+        method: 'POST',
+        body: JSON.stringify({ deviceId: _deviceId, msg: msg || '' }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        addMsg('心意已发送～等对方收到吧！', 'bot');
+        triggerAction('happy');
+        speakStream('心意已发送～');
+        _autoShowPanel(6000);
+      } else {
+        addMsg(data.error || '发送失败，对方可能未上线', 'bot');
+      }
+    } catch (e) { addMsg('发送失败: ' + e.message, 'bot'); }
+  }
+
+  async function _syncPollHeart() {
+    if (!_syncEnabled || !_deviceId) return;
+    if (document.visibilityState !== 'visible') return;
+    try {
+      const res = await _syncFetch('/api/heart/poll');
+      const data = await res.json();
+      if (data.ok && data.hearts && data.hearts.length > 0) {
+        for (const h of data.hearts) {
+          const msg = `收到来自 ${h.fromName} 的心意！${h.msg}`;
+          addMsg(msg, 'bot');
+          triggerAction('happy');
+          speakStream(msg);
+          addIntimacy(3, '收到心意');
+          _autoShowPanel(8000);
+          console.log('[Sync] 收到心意:', h.fromName);
+        }
+      }
+    } catch (e) { /* 静默失败 */ }
+  }
+
+  async function _syncUnbind() {
+    if (!_deviceId) { addMsg('当前未配对', 'bot'); return; }
+    try {
+      await _syncFetch('/api/pair/unbind', { method: 'POST', body: JSON.stringify({ deviceId: _deviceId }) });
+      localStorage.removeItem('echo_pair_code');
+      _pairCode = '';
+      _syncEnabled = false;
+      addMsg('已解绑当前设备', 'bot');
+      console.log('[Sync] 已解绑');
+    } catch (e) { addMsg('解绑失败: ' + e.message, 'bot'); }
+  }
+
+  async function _syncCheckStatus() {
+    if (!_deviceId) return;
+    try {
+      const res = await _syncFetch('/api/pair/status');
+      const data = await res.json();
+      if (data.paired) {
+        _pairCode = data.code;
+        _syncEnabled = true;
+        localStorage.setItem('echo_pair_code', _pairCode);
+        if (data.partner && data.partner.online) {
+          console.log('[Sync] 对端在线:', data.partner.name);
+        }
+      }
+    } catch (e) { /* 静默 */ }
+  }
+
+  // 启动后检查配对状态
+  setTimeout(async () => {
+    if (_deviceId) {
+      await _syncCheckStatus();
+      if (_syncEnabled) {
+        await _syncPull();
+        addMsg(`已配对（码: ${_pairCode}）${_pairCode ? '～' : ''}`, 'bot');
+        _autoShowPanel(5000);
+      }
+    }
+  }, 8000);
+
+  // 每 2 分钟同步一次状态 + 轮询心意
+  setIntervalSafe(async () => { await _syncPull(); await _syncPollHeart(); }, 2 * 60 * 1000);
+  // 每 30 秒轮询心意（更及时）
+  setIntervalSafe(_syncPollHeart, 30 * 1000);
+
+  // ── 指令处理: 在 sendMsg 中拦截 ──
+  const _origSendMsg = window.sendMsg || sendMsg;
+  window._handleSyncCommand = function(text) {
+    if (text === '配对') {
+      _syncCreatePair().then(d => {
+        if (d) {
+          addMsg(`配对码: ${d.code}\n在另一台设备输入"加入 ${d.code}"即可绑定`, 'bot');
+          _autoShowPanel(10000);
+        } else {
+          addMsg('创建配对失败，请确认同步服务器是否运行', 'bot');
+        }
+      });
+      return true;
+    }
+    const joinMatch = text.match(/^加入\s+(\d{6})/);
+    if (joinMatch) {
+      _syncJoinPair(joinMatch[1]).then(d => {
+        if (d) {
+          addMsg(`已加入配对！${d.partnerName ? '对方: ' + d.partnerName : ''}`, 'bot');
+          _syncPull();
+          _autoShowPanel(8000);
+        } else {
+          addMsg('加入失败，请检查配对码是否正确', 'bot');
+        }
+      });
+      return true;
+    }
+    if (text === '送心' || text === '发送心意') {
+      _syncSendHeart();
+      return true;
+    }
+    if (text === '解绑') {
+      _syncUnbind();
+      return true;
+    }
+    if (text === '同步状态') {
+      const info = window.getIntimacyInfo();
+      addMsg(`亲密度: ${info.pts} Lv.${info.level}「${info.levelName}」连续${info.streakDays}天\n配对: ${_pairCode || '未配对'}\n服务器: ${SYNC_SERVER}`, 'bot');
+      _autoShowPanel(8000);
+      return true;
+    }
+    return false;
+  };
+
+  // ── Cleanup on unload ──
+  window.addEventListener('beforeunload', () => {
+    _intervals.forEach(id => clearInterval(id));
+    if (currentAnim) { try { currentAnim.destroy(); } catch(e){} }
+    stopTts();
+  });
+
+  // ── Context menu (right-click) ──
+  wrap.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+
+  // ── 缩放同步: 收到主窗口发来的 scale, 应用 CSS transform ──
+  if (window.petScale) {
+    window.petScale.onReceive((scale) => {
+      const saved = parseFloat(localStorage.getItem('echo_pet_scale') || '1');
+      const newScale = parseFloat(scale) || saved || 1;
+      localStorage.setItem('echo_pet_scale', String(newScale));
+      applyPetScale(newScale);
+    });
+  }
+
+  function applyPetScale(scale) {
+    const stage = document.getElementById('pet-stage');
+    const clickLayer = document.getElementById('pet-click');
+    const wrap = document.getElementById('pet-wrap');
+    if (stage) stage.style.transform = `scale(${scale})`;
+    if (stage) stage.style.transformOrigin = 'center bottom';
+    if (clickLayer) {
+      clickLayer.style.width = (160 * scale) + 'px';
+      clickLayer.style.height = (200 * scale) + 'px';
+    }
+    const slider = document.getElementById('size-slider');
+    if (slider) slider.value = Math.round(scale * 100);
+  }
+
+  const _savedScale = parseFloat(localStorage.getItem('echo_pet_scale') || '1');
+  if (_savedScale && _savedScale !== 1) applyPetScale(_savedScale);
+
+  const _slider = document.getElementById('size-slider');
+  if (_slider) {
+    _slider.value = Math.round((_savedScale || 1) * 100);
+    _slider.addEventListener('input', (e) => {
+      const s = parseInt(e.target.value) / 100;
+      localStorage.setItem('echo_pet_scale', String(s));
+      applyPetScale(s);
+    });
+  }
+
+})();
+</script>
+</body>
+</html>

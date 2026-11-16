@@ -1,0 +1,18 @@
+doods=[]
+while True:
+    print("\n1.添加商品 2.查看全部商品 3.退出")
+    choice=input("选择:")
+    if choice== "1":
+        gname=input("商品名：")
+        price=float(input("商品价格："))
+        num=int(input("库存数量"))
+
+        doods.append({"name":gname,"price":price,"num":num})
+        print("添加成功")
+    elif choice=="2":
+        for g in doods:
+            print(g)
+    elif choice =="3":
+        print("退出")
+
+        break

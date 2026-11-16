@@ -1,0 +1,21 @@
+{
+  "format": "echo-action/v1",
+  "name": "tilt_head",
+  "label": "歪头疑惑",
+  "description": "头轻轻歪向一侧，像在疑惑或认真听",
+  "duration": 1.8,
+  "priority": 2,
+  "source": "chat-keyword",
+  "keywords": ["咦", "奇怪", "疑惑", "真的吗", "不会吧", "tilt"],
+  "moods": ["curious"],
+  "transition": { "transIn": 0.35, "transOut": 0.4, "ease": "ease", "layerDelay": 1.0 },
+  "bones": {
+    "head": {
+      "z": { "raise": 0.20, "at": 0.45, "hold": 0.8, "release": 0.5, "ease": "ease" },
+      "y": { "raise": 0.06, "at": 0.45, "hold": 0.8, "release": 0.5, "ease": "ease" }
+    },
+    "neck": {
+      "z": { "raise": 0.07, "at": 0.45, "hold": 0.8, "release": 0.5, "ease": "ease" }
+    }
+  }
+}

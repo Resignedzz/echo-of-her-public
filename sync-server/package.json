@@ -1,0 +1,10 @@
+{
+  "name": "echopet-sync-server",
+  "version": "1.0.0",
+  "description": "EchoPet 跨设备同步服务器",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js 17600"
+  }
+}

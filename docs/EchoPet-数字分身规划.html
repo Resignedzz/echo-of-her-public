@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Echo of Her — 数字分身规划</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  background: #e8e4de;
+  color: #4a4642;
+  line-height: 1.8;
+  padding: 2rem;
+}
+.container { max-width: 960px; margin: 0 auto; }
+h1 {
+  font-size: 1.8rem; color: #4a4642;
+  border-bottom: 3px solid #8b9a8e;
+  padding-bottom: 0.5rem; margin-bottom: 1.5rem;
+}
+h2 {
+  font-size: 1.3rem; color: #8b9a8e;
+  margin-top: 2rem; margin-bottom: 0.8rem;
+  display: flex; align-items: center; gap: 0.5rem;
+}
+h2::before {
+  content: ''; display: inline-block;
+  width: 4px; height: 20px; background: #8b9a8e; border-radius: 2px;
+}
+h3 {
+  font-size: 1.05rem; color: #6b6760;
+  margin-top: 1.2rem; margin-bottom: 0.5rem;
+}
+p { margin-bottom: 0.6rem; }
+.section {
+  background: #f2efe9;
+  border-radius: 12px;
+  padding: 1.5rem;
+  margin-bottom: 1.5rem;
+  box-shadow: 0 2px 8px rgba(74,70,66,0.06);
+}
+ul { padding-left: 1.5rem; margin-bottom: 0.6rem; }
+li { margin-bottom: 0.3rem; }
+.badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-left: 0.5rem;
+}
+.badge-done { background: #8b9a8e; color: #fff; }
+.badge-doing { background: #c4a882; color: #fff; }
+.badge-todo { background: #be9b94; color: #fff; }
+.badge-future { background: #8ba0b4; color: #fff; }
+table {
+  width: 100%; border-collapse: collapse;
+  margin: 0.8rem 0; font-size: 0.9rem;
+}
+th, td {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid #d8d4ce;
+}
+th {
+  background: #e8e4de;
+  color: #4a4642;
+  font-weight: 600;
+}
+tr:hover { background: #e8e4de; }
+.quote {
+  border-left: 3px solid #c4a882;
+  padding: 0.8rem 1rem;
+  margin: 1rem 0;
+  background: #f5f1ea;
+  border-radius: 0 8px 8px 0;
+  font-style: italic;
+  color: #6b6760;
+}
+.cost-card {
+  display: inline-block;
+  width: 30%;
+  vertical-align: top;
+  margin: 0 1% 1rem 1%;
+  background: #f5f1ea;
+  border-radius: 10px;
+  padding: 1rem;
+  text-align: center;
+}
+.cost-card h4 { font-size: 0.9rem; color: #8b9a8e; margin-bottom: 0.3rem; }
+.cost-card .amount { font-size: 1.5rem; font-weight: 700; color: #4a4642; }
+.cost-card .unit { font-size: 0.8rem; color: #8a8680; }
+.phase {
+  display: flex; gap: 1rem;
+  margin-bottom: 0.8rem; align-items: center;
+}
+.phase-num {
+  width: 32px; height: 32px;
+  border-radius: 50%; background: #8b9a8e; color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 0.9rem; flex-shrink: 0;
+}
+.phase-content { flex: 1; }
+.principle {
+  background: #f5f1ea;
+  border-radius: 8px;
+  padding: 0.8rem 1rem;
+  margin-bottom: 0.6rem;
+  border-left: 3px solid #8b9a8e;
+}
+.principle strong { color: #8b9a8e; }
+@media (max-width: 768px) {
+  .cost-card { width: 100%; }
+  .container { padding: 0; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>Echo of Her — 数字分身规划</h1>
+
+<div class="section">
+<p><strong>灵感来源</strong>：电影《星语心愿之再爱》（2015）——程序员创造数字分身陪伴远处的人</p>
+<p><strong>核心愿景</strong>：不是替代人，是让"在意"不打烊。当用户不在时，数字分身延续温度；当用户在时，退到幕后。</p>
+<div class="quote">软件不该是那个人的替代品，而是"她在你不在时的温度"。让"在意"不打烊。</div>
+</div>
+
+<h2>一、当前已完成 <span class="badge badge-done">已实现</span></h2>
+<div class="section">
+<table>
+<tr><th>模块</th><th>功能</th><th>状态</th></tr>
+<tr><td>桌宠动作</td><td>11个精灵图动作 + 情绪联动 + 待机随机 + 点击唤醒 + 动画特效(弹跳/粒子/旋转/彩纸/星光环/涟漪/飘叶/爱心)</td><td>✅</td></tr>
+<tr><td>3D形象</td><td>3D面板 + 表情系统 + 眨眼 + 嘴型同步</td><td>✅</td></tr>
+<tr><td>对话系统</td><td>LLM多后端 + 记忆系统 + 人格配置 + SSE流式回复</td><td>✅</td></tr>
+<tr><td>语音合成</td><td>TTS多引擎 + 情绪语调调节</td><td>✅</td></tr>
+<tr><td>时间问候</td><td>5时段随机问候 + 深夜催睡 + 自动展开面板</td><td>✅</td></tr>
+<tr><td>久坐/喝水</td><td>45分钟久坐 + 60分钟喝水 + 活动追踪 + 轮换话术</td><td>✅</td></tr>
+<tr><td>天气提醒</td><td>4类天气 + IP定位 + 30分钟刷新 + localStorage缓存</td><td>✅</td></tr>
+<tr><td>亲密度</td><td>10级体系 + 每日登录加成 + 连续登录 + 升级庆祝</td><td>✅</td></tr>
+<tr><td>位置记忆</td><td>拖拽后保存位置 + 重启恢复 + 多显示器校验</td><td>✅</td></tr>
+<tr><td>跨设备同步</td><td>配对码绑定 + 亲密度同步 + 心意传递 + WebSocket服务器</td><td>✅</td></tr>
+<tr><td>双窗口同步</td><td>主窗口 ↔ 桌宠窗口 双向IPC动作同步</td><td>✅</td></tr>
+<tr><td>莫兰迪配色</td><td>全应用配色重构 + 桌宠页面 + 侧边栏可折叠</td><td>✅</td></tr>
+<tr><td>打包分发</td><td>Electron打包exe + 图标 + 绿色免安装</td><td>✅</td></tr>
+</table>
+</div>
+
+<h2>二、下一步规划</h2>
+<div class="section">
+
+<div class="phase">
+<div class="phase-num">1</div>
+<div class="phase-content">
+<strong>主动关怀能力</strong> <span class="badge badge-todo">近期</span>
+<ul>
+<li>不等人开口，主动察觉情绪低落并发起关心</li>
+<li>基于对话历史的"关系脉络记忆"——记住你说过的事，过几天主动提起</li>
+<li>聊天后引导"要不要把这话跟她说说"——把用户推向真人</li>
+</ul>
+</div>
+</div>
+
+<div class="phase">
+<div class="phase-num">2</div>
+<div class="phase-content">
+<strong>人格深度 + 不完美设计</strong> <span class="badge badge-todo">近期</span>
+<ul>
+<li>人格系统加入用户画像——你的说话习惯、你们之间的梗</li>
+<li>刻意的不完美：犹豫、打字又删、答非所问、"我也不确定"</li>
+<li>遇到重要情感时刻主动退场："这种时候你该给她打个电话"</li>
+</ul>
+</div>
+</div>
+
+<div class="phase">
+<div class="phase-num">3</div>
+<div class="phase-content">
+<strong>手机端感知接入</strong> <span class="badge badge-todo">中期</span>
+<ul>
+<li>GPS定位 → 知道你在哪、是否在回家路上</li>
+<li>加速度计/光线 → 知道你在走路/坐车/睡觉</li>
+<li>使用时长 → 知道你工作太久需要休息</li>
+<li>数据本地处理，不上云</li>
+</ul>
+</div>
+</div>
+
+<div class="phase">
+<div class="phase-num">4</div>
+<div class="phase-content">
+<strong>可穿戴设备接入</strong> <span class="badge badge-future">远期</span>
+<ul>
+<li>手环心率/睡眠数据 → 知道你身体状态，主动关怀</li>
+<li>环境传感器 → 温湿度/噪音/光线，环境反应提醒</li>
+<li>双向感知：检测到对方心率异常 → 提示"她好像不太对，要不要问问"</li>
+</ul>
+</div>
+</div>
+
+<div class="phase">
+<div class="phase-num">5</div>
+<div class="phase-content">
+<strong>宠物串门(实时联动)</strong> <span class="badge badge-todo">中期</span>
+<ul>
+<li>两台设备的桌宠同屏互动</li>
+<li>精灵图+粒子特效已有基础，需WebSocket实时通道</li>
+<li>先做简单版(同屏双图层+同步动作)，后续再做双人互动动画素材</li>
+</ul>
+</div>
+</div>
+
+<div class="phase">
+<div class="phase-num">6</div>
+<div class="phase-content">
+<strong>声音克隆</strong> <span class="badge badge-future">远期</span>
+<ul>
+<li>如果替代你去陪伴，你的声音比AI通用音更有意义</li>
+<li>技术路线：GPT-SoVITS / Fish Speech / Coqui TTS</li>
+<li>需要5-30分钟干净录音素材</li>
+</ul>
+</div>
+</div>
+
+</div>
+
+<h2>三、设计原则</h2>
+<div class="section">
+<div class="principle">
+<strong>1. 永远提醒"去找她"</strong><br>
+软件的目标是把用户推向真人，不是留住用户。聊天开心后引导"要不要跟她说说？"
+</div>
+<div class="principle">
+<strong>2. 刻意的不完美</strong><br>
+犹豫、删改、不确定——不完美才像在努力，完美像机器
+</div>
+<div class="principle">
+<strong>3. 记忆是桥梁不是百科全书</strong><br>
+记住关系脉络，不是事实清单。过几天主动提起"上次你说的事"
+</div>
+<div class="principle">
+<strong>4. 把真人写进系统里</strong><br>
+人格配置里有"她"的性格，也有"你"——你的习惯、你们的梗、你们的相处方式
+</div>
+<div class="principle">
+<strong>5. 主动承认边界</strong><br>
+遇到真正重要的情感时刻，软件说"我说什么都不够，你该给她打个电话"
+</div>
+<div class="principle">
+<strong>6. 数据不上云</strong><br>
+感知到的信息只用于"她"的记忆和关怀，不用于分析或推送广告
+</div>
+</div>
+
+<h2>四、设备需求评估</h2>
+<div class="section">
+<table>
+<tr><th>阶段</th><th>设备</th><th>用途</th><th>预估成本</th></tr>
+<tr><td>当前</td><td>开发PC (已有)</td><td>Electron开发+测试+打包</td><td>¥0</td></tr>
+<tr><td>阶段1-2</td><td>同一台PC</td><td>主动关怀+人格设计</td><td>¥0</td></tr>
+<tr><td>阶段3</td><td>Android手机</td><td>传感器数据接入</td><td>¥0 (已有手机)</td></tr>
+<tr><td>阶段3</td><td>测试用Android设备(可选)</td><td>第二台设备测试跨端联动</td><td>¥500-1500 (二手)</td></tr>
+<tr><td>阶段4</td><td>智能手环</td><td>心率/睡眠/步数数据</td><td>¥200-500 (小米手环等)</td></tr>
+<tr><td>阶段4</td><td>环境传感器(可选)</td><td>温湿度/光线/噪音</td><td>¥100-300 (ESP32+传感器)</td></tr>
+<tr><td>阶段5</td><td>第二台PC/笔记本</td><td>宠物串门双端测试</td><td>¥0 (借用) / ¥3000 (新购)</td></tr>
+<tr><td>阶段6</td><td>麦克风+隔音环境</td><td>声音克隆录音</td><td>¥200-800 (USB麦克风)</td></tr>
+</table>
+<p><strong>近期可启动成本：¥0</strong>（阶段1-3全部用现有设备）</p>
+<p><strong>中期投入约：¥800-2000</strong>（手环+测试设备+麦克风）</p>
+</div>
+
+<h2>五、Token用量评估</h2>
+<div class="section">
+<h3>当前用量（单用户/天）</h3>
+<table>
+<tr><th>场景</th><th>触发频率</th><th>单次Token</th><th>日总量</th></tr>
+<tr><td>对话回复</td><td>10-30轮</td><td>~2000 (in+out)</td><td>2万-6万</td></tr>
+<tr><td>时间问候</td><td>3-5次/天</td><td>~500</td><td>1500-2500</td></tr>
+<tr><td>久坐/喝水提醒</td><td>2-4次/天</td><td>~300</td><td>600-1200</td></tr>
+<tr><td>天气提醒</td><td>0-2次/天</td><td>~300</td><td>0-600</td></tr>
+<tr><td>亲密度升级</td><td>偶发</td><td>~200</td><td>~200</td></tr>
+<tr><td colspan="3" style="text-align:right"><strong>日总量约</strong></td><td><strong>2.5万-6.5万</strong></td></tr>
+</table>
+
+<h3>各后端成本对比（月）</h3>
+<table>
+<tr><th>后端</th><th>单价</th><th>月成本(按5万/天=150万/月)</th><th>备注</th></tr>
+<tr><td>DeepSeek V3</td><td>¥1/百万in + ¥2/百万out</td><td>约 ¥3-5</td><td>最经济，推荐</td></tr>
+<tr><td>Qwen (阿里)</td><td>¥0.5-2/百万</td><td>约 ¥2-5</td><td>国内速度快</td></tr>
+<tr><td>GPT-4o mini</td><td>$0.15/百万in + $0.6/百万out</td><td>约 ¥15-30</td><td>质量好但贵</td></tr>
+<tr><td>本地 Qwen2.5 7B</td><td>电费</td><td>约 ¥30-50(电费)</td><td>隐私最佳，需16GB+显存</td></tr>
+</table>
+
+<h3>未来扩展后用量预测</h3>
+<table>
+<tr><th>阶段</th><th>新增场景</th><th>日增Token</th><th>月成本(DeepSeek)</th></tr>
+<tr><td>主动关怀</td><td>每日3-5次主动发起对话</td><td>+5000</td><td>+¥0.5</td></tr>
+<tr><td>手机感知</td><td>每日环境事件触发5-10次</td><td>+5000</td><td>+¥0.5</td></tr>
+<tr><td>手环感知</td><td>每日健康关怀2-3次</td><td>+2000</td><td>+¥0.2</td></tr>
+<tr><td>宠物串门</td><td>每次串门1-2轮对话</td><td>+2000</td><td>+¥0.2</td></tr>
+<tr><td colspan="3" style="text-align:right"><strong>扩展后日总量约</strong></td><td><strong>4万-8万/天</strong></td></tr>
+<tr><td colspan="3" style="text-align:right"><strong>扩展后月成本</strong></td><td><strong>¥5-10/月</strong></td></tr>
+</table>
+
+<div class="quote">DeepSeek V3 方案下，即使全部功能上线，月成本不超过 ¥10。数字分身的"陪伴"性价比远超任何订阅制产品。</div>
+</div>
+
+<h2>六、技术架构演进</h2>
+<div class="section">
+<h3>当前架构</h3>
+<pre style="background:#e8e4de;padding:1rem;border-radius:8px;overflow-x:auto;font-size:0.85rem;">
+PC (Electron)
+├─ 主窗口 (380×560) — 对话/桌宠/记忆/人格/设置
+├─ 桌宠窗口 (152×168) — 透明置顶独立窗口
+├─ 本地服务器 (Python FastAPI) — LLM/TTS/记忆
+└─ 同步服务器 (Node.js) — 跨设备配对
+
+数据存储
+├─ SQLite — 对话记忆/人格配置
+├─ localStorage — 亲密度/天气/定位缓存
+└─ settings.json — 窗口位置
+</pre>
+
+<h3>目标架构</h3>
+<pre style="background:#e8e4de;padding:1rem;border-radius:8px;overflow-x:auto;font-size:0.85rem;">
+感知层
+├─ 手机 (Android App) — GPS/加速度/光线/使用时长
+├─ 手环 (BLE) — 心率/睡眠/步数
+└─ 环境 (ESP32) — 温湿度/噪音/光线
+
+边缘层 (本地处理)
+├─ 手机端 — 传感器数据预处理 + 本地缓存
+├─ PC服务器 — 统一记忆库 + 事件流 + 模式识别
+└─ 同步服务器 — 跨设备实时通道
+
+表达层
+├─ 桌宠窗口 (Electron) — 精灵图动画 + 互动特效
+├─ 主窗口 (Electron) — 3D形象 + 对话 + 桌宠页面
+├─ 手机通知 — 简短文字 + 推送
+└─ 手环震动 — 极简触觉反馈
+
+数据原则
+├─ 感知数据本地处理，不上云
+├─ 记忆库本地SQLite，跨设备同步可选
+└─ LLM调用仅限对话生成，不传输原始感知数据
+</pre>
+</div>
+
+<h2>七、里程碑</h2>
+<div class="section">
+<table>
+<tr><th>里程碑</th><th>内容</th><th>预计</th><th>成本</th></tr>
+<tr><td>M1 (已完成)</td><td>桌宠+对话+记忆+情绪+提醒+天气+亲密度+打包</td><td>2026.08</td><td>¥0</td></tr>
+<tr><td>M2</td><td>主动关怀+人格深度+不完美设计+双窗口同步完善</td><td>2026.09-10</td><td>¥0</td></tr>
+<tr><td>M3</td><td>手机端感知+宠物串门简单版</td><td>2026.11-12</td><td>¥0-500</td></tr>
+<tr><td>M4</td><td>手环接入+环境传感器+双向感知</td><td>2027 Q1-Q2</td><td>¥500-1000</td></tr>
+<tr><td>M5</td><td>声音克隆+双人互动动画</td><td>2027 Q3</td><td>¥500-1000</td></tr>
+</table>
+</div>
+
+</div>
+</body>
+</html>

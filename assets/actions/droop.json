@@ -1,0 +1,29 @@
+{
+  "format": "echo-action/v1",
+  "name": "droop",
+  "label": "垂头丧气",
+  "description": "肩膀垮下、低下头，表达难过或疲惫",
+  "duration": 2.4,
+  "priority": 2,
+  "source": "chat-keyword",
+  "keywords": ["难过", "委屈", "好累", "伤心", "唉", "好丧"],
+  "moods": ["sad", "tired"],
+  "transition": { "transIn": 0.45, "transOut": 0.6, "ease": "ease", "layerDelay": 1.2 },
+  "bones": {
+    "spine": {
+      "x": { "raise": 0.18, "at": 0.5, "hold": 1.1, "release": 0.6, "ease": "ease" }
+    },
+    "chest": {
+      "x": { "raise": 0.12, "at": 0.5, "hold": 1.1, "release": 0.6, "ease": "ease" }
+    },
+    "head": {
+      "x": { "raise": 0.22, "at": 0.5, "hold": 1.1, "release": 0.6, "ease": "ease" }
+    },
+    "leftShoulder": {
+      "z": { "raise": 0.10, "at": 0.5, "hold": 1.1, "release": 0.6, "ease": "ease" }
+    },
+    "rightShoulder": {
+      "z": { "raise": -0.10, "at": 0.5, "hold": 1.1, "release": 0.6, "ease": "ease" }
+    }
+  }
+}

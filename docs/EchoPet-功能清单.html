@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EchoPet 功能清单</title>
+<style>
+:root {
+  --bg: #1a1520;
+  --card: #221c2e;
+  --border: rgba(196,168,130,0.15);
+  --accent: #c4a882;
+  --accent2: #6bc4a0;
+  --text: #e8e0d8;
+  --muted: #8a7f8e;
+  --tag: rgba(196,168,130,0.12);
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Segoe UI', sans-serif;
+  line-height: 1.7;
+  padding: 40px 20px;
+}
+.container { max-width: 900px; margin: 0 auto; }
+h1 {
+  font-size: 2.2em; font-weight: 700; color: var(--accent);
+  margin-bottom: 8px; letter-spacing: 1px;
+}
+h1 .ver { font-size: 0.5em; color: var(--muted); font-weight: 400; }
+.subtitle { color: var(--muted); margin-bottom: 32px; font-size: 0.95em; }
+h2 {
+  font-size: 1.3em; color: var(--accent2);
+  margin: 40px 0 16px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 8px;
+}
+h2 .icon { font-size: 1.1em; }
+h3 {
+  font-size: 1.05em; color: var(--text); font-weight: 600;
+  margin: 20px 0 8px;
+}
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px 24px;
+  margin-bottom: 12px;
+}
+.feature {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+}
+.feature:last-child { border-bottom: none; }
+.feature .dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent2); flex-shrink: 0; margin-top: 7px;
+}
+.feature .desc { flex: 1; }
+.feature .name { font-weight: 600; color: var(--accent); }
+.feature .detail { color: var(--muted); font-size: 0.9em; margin-top: 2px; }
+table {
+  width: 100%; border-collapse: collapse; margin: 12px 0;
+}
+th, td {
+  text-align: left; padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.92em;
+}
+th { color: var(--accent); font-weight: 600; }
+td:first-child { color: var(--accent2); font-weight: 500; }
+.tag {
+  display: inline-block; padding: 2px 8px;
+  border-radius: 8px; background: var(--tag);
+  color: var(--accent); font-size: 0.8em;
+  margin: 2px 4px 2px 0;
+}
+.meta {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 8px; margin-bottom: 24px;
+}
+.meta-item {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 16px;
+}
+.meta-item .label { color: var(--muted); font-size: 0.8em; }
+.meta-item .value { color: var(--text); font-weight: 600; }
+.code {
+  background: rgba(0,0,0,0.3); border-radius: 6px;
+  padding: 2px 6px; font-family: 'Consolas', monospace;
+  font-size: 0.85em; color: var(--accent2);
+}
+.footnote {
+  margin-top: 40px; padding-top: 20px;
+  border-top: 1px solid var(--border);
+  color: var(--muted); font-size: 0.85em; text-align: center;
+}
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>EchoPet <span class="ver">v1.0</span></h1>
+<p class="subtitle">独立桌面宠物应用 — 基于 Electron 的智能陪伴伙伴</p>
+
+<div class="meta">
+  <div class="meta-item">
+    <div class="label">打包文件</div>
+    <div class="value">EchoPet.exe (150.4 MB)</div>
+  </div>
+  <div class="meta-item">
+    <div class="label">运行平台</div>
+    <div class="value">Windows x64 绿色免安装</div>
+  </div>
+  <div class="meta-item">
+    <div class="label">技术栈</div>
+    <div class="value">Electron 33 + 原生JS</div>
+  </div>
+  <div class="meta-item">
+    <div class="label">运行模式</div>
+    <div class="value">本地模式 / 联动模式（自动探测）</div>
+  </div>
+</div>
+
+<h2><span class="icon">🐾</span> 桌宠动作系统</h2>
+<div class="card">
+  <p style="color:var(--muted);margin-bottom:12px;">11 个精灵图动作，基于 16×8 网格精灵图按帧播放，支持循环/单次、自动回归休息</p>
+  <table>
+    <tr><th>动作</th><th>帧数</th><th>FPS</th><th>时长</th><th>触发方式</th></tr>
+    <tr><td>休息 sleep</td><td>48</td><td>12</td><td>4.0s 循环</td><td>默认状态</td></tr>
+    <tr><td>挥手 wave</td><td>121</td><td>24</td><td>5.0s</td><td>问候词 / 时间问候</td></tr>
+    <tr><td>开心 happy</td><td>121</td><td>24</td><td>5.0s</td><td>情绪: happy/cheerful</td></tr>
+    <tr><td>撒娇 affection</td><td>97</td><td>24</td><td>4.0s</td><td>情绪: affectionate</td></tr>
+    <tr><td>同意 agree</td><td>91</td><td>24</td><td>3.8s</td><td>同意应答词</td></tr>
+    <tr><td>疑惑 think</td><td>121</td><td>24</td><td>5.0s</td><td>情绪: thinking</td></tr>
+    <tr><td>难过 sad</td><td>121</td><td>24</td><td>5.0s</td><td>情绪: sad / 深夜催睡</td></tr>
+    <tr><td>生气 angry</td><td>104</td><td>24</td><td>4.3s</td><td>情绪: angry</td></tr>
+    <tr><td>伸懒腰 stretch</td><td>121</td><td>24</td><td>5.0s</td><td>点击唤醒 / 久坐提醒 / 待机</td></tr>
+    <tr><td>待机 idle</td><td>121</td><td>24</td><td>5.0s</td><td>待机随机 / awake 状态</td></tr>
+    <tr><td>awake 状态</td><td>121</td><td>24</td><td>循环</td><td>点击唤醒后 30s</td></tr>
+  </table>
+  <h3>情绪联动</h3>
+  <p style="color:var(--muted);font-size:0.9em;">聊天消息自动识别情绪（开心/撒娇/难过/生气/思考），触发对应动作。她的消息情绪优先，用户消息问候优先。</p>
+  <div>
+    <span class="tag">开心: 哈哈/嘿嘿/开心/太好了/可爱</span>
+    <span class="tag">撒娇: 爱你/想你/抱抱/么么/宝贝</span>
+    <span class="tag">难过: 难过/伤心/呜呜/想哭/委屈</span>
+    <span class="tag">生气: 生气/气死/讨厌/离谱/无语</span>
+    <span class="tag">思考: 想想/为什么/怎么办</span>
+  </div>
+  <h3>待机系统</h3>
+  <p style="color:var(--muted);font-size:0.9em;">休息 20-60 秒后随机播放 stretch 或 idle 动作，播完自动回休息。窗口不可见时暂停。</p>
+  <h3>点击唤醒链路</h3>
+  <p style="color:var(--muted);font-size:0.9em;">休息时点击 → stretch 动作 → awake 循环（复用 idle 精灵图）→ 30s 后自动回休息。awake 期间点击无效。</p>
+</div>
+
+<h2><span class="icon">🖱️</span> 窗口交互</h2>
+<div class="card">
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">透明无边框窗口</div>
+    <div class="detail">152×165px，置顶透明，backgroundColor #00000000 防 DWM 黑底，跳过任务栏</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">拖拽移动</div>
+    <div class="detail">按住拖动 >5px 启动 IPC 拖拽，主进程 16ms 定时器读光标坐标 setBounds 移动窗口；10s 硬超时兜底防鼠标锁死</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">位置记忆</div>
+    <div class="detail">拖拽后自动保存到 <span class="code">userData/settings.json</span>，重启恢复；多显示器安全校验，拔屏后不飞出屏幕</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">系统托盘</div>
+    <div class="detail">右键菜单：显示/隐藏、重连服务器、退出；双击托盘显示宠物</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">聊天面板</div>
+    <div class="detail">右上角气泡按钮展开，支持消息收发（联动模式接 LLM）、情绪联动、时间问候自动展开 8 秒</div>
+  </div></div>
+</div>
+
+<h2><span class="icon">⏰</span> 时间感知问候</h2>
+<div class="card">
+  <table>
+    <tr><th>时段</th><th>时间范围</th><th>动作</th><th>问候数</th></tr>
+    <tr><td>早晨</td><td>6:00 - 10:00</td><td>挥手</td><td>5 条随机</td></tr>
+    <tr><td>午餐</td><td>11:00 - 13:00</td><td>伸懒腰</td><td>4 条随机</td></tr>
+    <tr><td>傍晚</td><td>17:00 - 20:00</td><td>开心</td><td>4 条随机</td></tr>
+    <tr><td>夜间</td><td>22:00 - 24:00</td><td>伸懒腰</td><td>5 条随机</td></tr>
+    <tr><td>深夜</td><td>0:00 - 5:00</td><td>疑惑</td><td>3 条 + 5 条催睡</td></tr>
+  </table>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">每时段首次进入触发</div>
+    <div class="detail">每天每个时段只触发一次，跨天自动重置；启动 3 秒后首次检查，之后每 60 秒检查</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">深夜催睡</div>
+    <div class="detail">0-5 点每 25 分钟触发一次递进式催睡消息（共 5 轮循环），播放难过动作</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">自动展开面板</div>
+    <div class="detail">问候时自动展开聊天面板 8 秒（用户正在打字时不收起）</div>
+  </div></div>
+</div>
+
+<h2><span class="icon">💧</span> 久坐 / 喝水提醒</h2>
+<div class="card">
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">久坐提醒</div>
+    <div class="detail">45 分钟无互动触发，播放伸懒腰动作，3 条话术轮换</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">喝水提醒</div>
+    <div class="detail">60 分钟无互动触发，播放挥手动作，3 条话术轮换</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">活动追踪</div>
+    <div class="detail">聊天、拖动、点击唤醒都会重置空闲计时器；窗口不可见时暂停检查</div>
+  </div></div>
+</div>
+
+<h2><span class="icon">🌤️</span> 实时天气提醒</h2>
+<div class="card">
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">数据源</div>
+    <div class="detail">wttr.in 免费天气 API（无需 key），ip-api.com IP 定位（缓存 7 天），每 30 分钟刷新</div>
+  </div></div>
+  <table>
+    <tr><th>提醒类型</th><th>触发条件</th><th>动作</th><th>话术</th></tr>
+    <tr><td>下雨</td><td>当前下雨 或 降水概率 >50%</td><td>挥手</td><td>3 条</td></tr>
+    <tr><td>高温</td><td>今日最高温 ≥ 35℃</td><td>开心</td><td>3 条</td></tr>
+    <tr><td>低温</td><td>今日最低温 ≤ 5℃</td><td>伸懒腰</td><td>3 条</td></tr>
+    <tr><td>大风</td><td>风力 ≥ 6 级 (50km/h)</td><td>互动</td><td>3 条</td></tr>
+  </table>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">每日每类只提醒 1 次</div>
+    <div class="detail">避免刷屏，跨天重置；联动模式有 TTS 语音播报</div>
+  </div></div>
+</div>
+
+<h2><span class="icon">💖</span> 亲密度系统</h2>
+<div class="card">
+  <table>
+    <tr><th>等级</th><th>名称</th><th>所需积分</th><th>等级</th><th>名称</th><th>所需积分</th></tr>
+    <tr><td>Lv.1</td><td>初识</td><td>0</td><td>Lv.6</td><td>知心</td><td>320</td></tr>
+    <tr><td>Lv.2</td><td>熟悉</td><td>20</td><td>Lv.7</td><td>默契</td><td>480</td></tr>
+    <tr><td>Lv.3</td><td>朋友</td><td>60</td><td>Lv.8</td><td>羁绊</td><td>700</td></tr>
+    <tr><td>Lv.4</td><td>好友</td><td>120</td><td>Lv.9</td><td>守护</td><td>1000</td></tr>
+    <tr><td>Lv.5</td><td>亲密</td><td>200</td><td>Lv.10</td><td>永恒</td><td>1500</td></tr>
+  </table>
+  <h3>积分获取途径</h3>
+  <table>
+    <tr><th>途径</th><th>积分</th><th>说明</th></tr>
+    <tr><td>每日登录</td><td>+5 ~ +10</td><td>基础 5 分 + 连续登录加成（最多 +5）</td></tr>
+    <tr><td>聊天</td><td>+1 / 条</td><td>每条消息 +1</td></tr>
+    <tr><td>点击唤醒</td><td>+1 / 次</td><td>每日上限 5 次，防刷</td></tr>
+  </table>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">升级通知</div>
+    <div class="detail">升级时自动弹消息 + 播放开心动作 + 语音播报</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">数据持久化</div>
+    <div class="detail">localStorage 存储，跨重启保留积分、连续登录天数、每日点击次数</div>
+  </div></div>
+</div>
+
+<h2><span class="icon">🔧</span> 双模式架构</h2>
+<div class="card">
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">本地模式</div>
+    <div class="detail">无服务器时内置迷你 HTTP 服务器托管 pet.html，动作/时间问候/天气/亲密度全部可用，聊天提示未连接</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">联动模式</div>
+    <div class="detail">自动探测 17580-17584/8080 端口的 Echo of Her 服务器，加载服务器 pet.html，解锁 LLM 聊天 + 情绪联动 + TTS 语音</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">托盘重连</div>
+    <div class="detail">右键菜单"重连服务器"随时切换模式</div>
+  </div></div>
+</div>
+
+<h2><span class="icon">📁</span> 文件结构</h2>
+<div class="card">
+  <table>
+    <tr><th>文件</th><th>说明</th></tr>
+    <tr><td><span class="code">pet-standalone/main.js</span></td><td>主进程：窗口管理、位置记忆、IPC 拖拽、迷你服务器、托盘</td></tr>
+    <tr><td><span class="code">pet-standalone/preload.js</span></td><td>预加载脚本：进程间通信桥（dragStart/dragEnd）</td></tr>
+    <tr><td><span class="code">pet-standalone/start.js</span></td><td>开发启动器（借用主应用 Electron 二进制）</td></tr>
+    <tr><td><span class="code">pet-standalone/package.json</span></td><td>打包配置（electron-builder portable）</td></tr>
+    <tr><td><span class="code">pet-standalone/build/icon.ico</span></td><td>应用图标（桌宠头像，6 种尺寸）</td></tr>
+    <tr><td><span class="code">web/pet.html</span></td><td>桌宠界面（1395 行，全部功能逻辑）</td></tr>
+    <tr><td><span class="code">assets/pet-actions/</span></td><td>18 个精灵图 PNG（11 个动作 + 旧素材）</td></tr>
+    <tr><td><span class="code">dist/EchoPet.exe</span></td><td>打包输出（150.4 MB，绿色免安装）</td></tr>
+  </table>
+</div>
+
+<h2><span class="icon">⚙️</span> 技术细节</h2>
+<div class="card">
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">精灵图播放</div>
+    <div class="detail">按 elapsed 时间计算帧号（非每 tick 自增），避免 60Hz 量化误差；后台标签 rAF 节流不影响</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">透明窗口防黑底</div>
+    <div class="detail">backgroundColor: '#00000000' 显式设置，防 DWM 合成器黑填充</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">拖拽防变形/防锁死</div>
+    <div class="detail">setBounds 显式尺寸防 DWM 拉伸；不用 setPointerCapture（程序化移动会静默断裂）；10s 硬超时兜底</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">缓存策略</div>
+    <div class="detail">所有静态文件 no-cache 头；启动时 session.clearCache()；天气缓存 30 分钟；定位缓存 7 天</div>
+  </div></div>
+  <div class="feature"><div class="dot"></div><div class="desc">
+    <div class="name">单实例锁</div>
+    <div class="detail">app.requestSingleInstanceLock()，二次启动激活已有窗口</div>
+  </div></div>
+</div>
+
+<div class="footnote">
+  EchoPet v1.0 — 2026-08-31<br>
+  打包命令: <span class="code">cd pet-standalone && npm run build</span>
+</div>
+
+</div>
+</body>
+</html>

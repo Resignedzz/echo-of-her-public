@@ -1,0 +1,29 @@
+{
+  "format": "echo-action/v1",
+  "name": "bow",
+  "label": "鞠躬",
+  "description": "上身前倾鞠躬致意",
+  "duration": 1.8,
+  "priority": 2,
+  "source": "chat-keyword",
+  "keywords": ["鞠躬", "谢谢", "感谢", "bow"],
+  "moods": ["grateful"],
+  "transition": { "transIn": 0.4, "transOut": 0.5, "ease": "ease", "layerDelay": 1.0 },
+  "bones": {
+    "spine": {
+      "x": { "raise": 0.35, "at": 0.4, "hold": 0.8, "release": 0.6, "ease": "ease" }
+    },
+    "chest": {
+      "x": { "raise": 0.25, "at": 0.4, "hold": 0.8, "release": 0.6, "ease": "ease" }
+    },
+    "head": {
+      "x": { "raise": 0.20, "at": 0.4, "hold": 0.8, "release": 0.6, "ease": "ease" }
+    },
+    "rightArm": {
+      "z": { "raise": 0.15, "at": 0.3, "hold": 1.2, "release": 0.3, "ease": "ease" }
+    },
+    "leftArm": {
+      "z": { "raise": -0.15, "at": 0.3, "hold": 1.2, "release": 0.3, "ease": "ease" }
+    }
+  }
+}

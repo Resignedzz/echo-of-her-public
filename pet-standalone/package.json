@@ -1,0 +1,51 @@
+{
+  "name": "echo-pet",
+  "version": "1.0.0",
+  "description": "Echo Pet — 独立桌面宠物",
+  "main": "main.js",
+  "scripts": {
+    "start": "node start.js",
+    "build": "electron-builder --win portable",
+    "pack": "electron-builder --win dir"
+  },
+  "build": {
+    "appId": "com.echo-of-her.pet",
+    "productName": "EchoPet",
+    "compression": "maximum",
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "EchoPet.exe"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "start.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../web",
+        "to": "web"
+      },
+      {
+        "from": "../assets",
+        "to": "assets"
+      }
+    ],
+    "extraMetadata": {
+      "main": "main.js"
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  }
+}

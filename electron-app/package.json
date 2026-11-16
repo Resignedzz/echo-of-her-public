@@ -1,0 +1,94 @@
+{
+  "name": "echo-of-her",
+  "version": "1.0.0",
+  "description": "Echo of Her — 桌面悬浮伴侣",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win nsis",
+    "pack": "electron-builder --win dir"
+  },
+  "build": {
+    "appId": "com.echo-of-her.app",
+    "productName": "Echo of Her",
+    "compression": "normal",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Echo of Her",
+      "artifactName": "EchoOfHer-Setup-${version}.${ext}"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../server.py",
+        "to": "server.py"
+      },
+      {
+        "from": "../index.html",
+        "to": "index.html"
+      },
+      {
+        "from": "../web",
+        "to": "web"
+      },
+      {
+        "from": "../src",
+        "to": "src"
+      },
+      {
+        "from": "../assets",
+        "to": "assets"
+      },
+      {
+        "from": "../models/custom-girl.vrm",
+        "to": "models/custom-girl.vrm"
+      },
+      {
+        "from": "../.env.example",
+        "to": ".env.example"
+      },
+      {
+        "from": "build-res/runtime",
+        "to": "runtime"
+      },
+      {
+        "from": "build-res/首次使用说明.txt",
+        "to": "首次使用说明.txt"
+      },
+      {
+        "from": "../requirements.txt",
+        "to": "requirements.txt"
+      }
+    ],
+    "extraMetadata": {
+      "main": "main.js"
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "dependencies": {
+    "pptxgenjs": "^4.0.1",
+    "ws": "^8.21.3"
+  }
+}

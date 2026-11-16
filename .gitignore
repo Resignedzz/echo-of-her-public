@@ -1,0 +1,70 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.egg
+.venv/
+venv/
+
+# Environment
+.env
+
+# Database
+*.db
+*.db-shm
+*.db-wal
+
+# 个人材料（不参与公开仓库）
+resume/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Capture
+_capture.jpg
+
+# Node
+node_modules/
+electron-app/node_modules/
+electron-app/dist/
+
+# Test files
+test_*.mp3
+_inspect.py
+_list_voices.py
+
+# Build artifacts
+*.exe
+
+# Electron 运行时与打包中间产物（体积大，可由脚本重新准备）
+electron-app/build-res/runtime/
+electron-app/_asar/
+electron-app/_asar_extract/
+# 上面的 build/ 规则会误伤打包图标，这里显式保留
+!electron-app/build/
+!electron-app/build/**
+
+# 运行期数据（技能成长、快照、本地数据库）
+data/
+
+# 本地环境与临时文件
+.python_path
+voice_samples
+~$*
+
+# 测试音频
+assets/_tts_*.mp3
+
+# 录制工具与原始素材（脚本自动下载/生成）
+tools/
+docs/demo/

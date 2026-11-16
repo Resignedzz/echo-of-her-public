@@ -1,0 +1,25 @@
+{
+  "format": "echo-action/v1",
+  "name": "cover_mouth",
+  "label": "捂嘴笑",
+  "description": "抬手捂住嘴巴，轻轻偷笑",
+  "duration": 1.9,
+  "priority": 2,
+  "source": "chat-keyword",
+  "keywords": ["嘻嘻", "嘿嘿", "偷笑", "捂嘴", "害羞"],
+  "moods": ["embarrassed"],
+  "transition": { "transIn": 0.3, "transOut": 0.35, "ease": "spring", "layerDelay": 0.8 },
+  "bones": {
+    "rightArm": {
+      "x": { "raise": 0.70, "at": 0.35, "hold": 1.0, "release": 0.4, "ease": "ease" },
+      "z": { "raise": 0.32, "at": 0.35, "hold": 1.0, "release": 0.4, "ease": "ease" }
+    },
+    "rightForeArm": {
+      "y": { "raise": 1.05, "at": 0.35, "hold": 1.0, "release": 0.4, "ease": "ease" }
+    },
+    "head": {
+      "x": { "raise": 0.08, "at": 0.35, "hold": 1.0, "release": 0.4, "ease": "ease" },
+      "z": { "raise": 0.06, "at": 0.35, "hold": 1.0, "release": 0.4, "ease": "ease" }
+    }
+  }
+}
