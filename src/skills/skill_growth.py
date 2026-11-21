@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -16,6 +17,13 @@ from pathlib import Path
 from typing import Optional
 
 log = logging.getLogger(__name__)
+
+
+def learning_tips_enabled() -> bool:
+    """进程级学习经验开关；仅用于对照实验，不改 skill_tips 状态。"""
+    return os.getenv("ECHO_LEARNING_TIPS", "1").strip().lower() not in {
+        "0", "false", "off", "no",
+    }
 
 
 # ═══════════════════════════════════════════════════════
@@ -460,6 +468,9 @@ class SkillGrowthEngine:
         把这些经验融入到每次执行中。同时借鉴其他技能侧面
         学到的通用经验（跨技能经验迁移）。
         """
+        if not learning_tips_enabled():
+            return base_prompt
+
         prompt = base_prompt
 
         # ── 自有成长经验 ──
@@ -468,12 +479,18 @@ class SkillGrowthEngine:
         tips = None
         try:
             from .. import db as _db
-            db_tips = _db.skill_tips_load_active(skill_name, limit=5)
+            db_tips = _db.skill_tips_load_active(skill_name)
             if db_tips:
                 tips = [
                     f"{t['tip']}" + (f"（适用：{t['situation']}）" if t.get("situation") else "")
                     for t in db_tips
                 ]
+                # P2 采纳追踪：记录本轮实际注入的 tip（无 turn 上下文时静默跳过）
+                try:
+                    from .. import tip_tracking
+                    tip_tracking.record_injection(skill_name, db_tips)
+                except Exception:
+                    pass
         except Exception:
             tips = None
 

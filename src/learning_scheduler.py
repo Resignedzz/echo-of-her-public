@@ -105,7 +105,8 @@ class LearningScheduler:
 
     async def _distill_safe(self, sid: str):
         try:
-            await asyncio.to_thread(self._distill, sid)
+            # 走后台单线程队列：和记忆提取串行，避免并发打 API 互相拖慢
+            await llm.run_background(self._distill, sid)
         except Exception as e:
             log.warning(f"[learning] distill {sid} failed: {e}")
         finally:
@@ -316,7 +317,7 @@ class LearningScheduler:
         """主线程 async 入口：规划（在线程里跑，因为要调 LLM），收集到的 L0/L1 任务在这里投递。"""
         try:
             # 线程里收集好要执行的协程列表，不碰 event loop
-            coros = await asyncio.to_thread(self._plan_autonomous)
+            coros = await llm.run_background(self._plan_autonomous)
             # 主线程统一投递
             for coro in coros or []:
                 asyncio.create_task(coro)

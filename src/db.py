@@ -150,6 +150,22 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_tips_skill ON skill_tips(skill, status);
 
+        -- 技巧注入事件（学习系统 P2：采纳追踪 / 注入归因）
+        CREATE TABLE IF NOT EXISTS tip_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            turn_id TEXT NOT NULL,
+            sid TEXT NOT NULL DEFAULT '',
+            skill TEXT NOT NULL,
+            tip_id INTEGER NOT NULL,
+            event TEXT NOT NULL,          -- injected / outcome
+            score REAL,
+            detail TEXT DEFAULT '',
+            created_at REAL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_tip_events_unique
+            ON tip_events(turn_id, tip_id, event);
+        CREATE INDEX IF NOT EXISTS idx_tip_events_tip ON tip_events(tip_id, event);
+
         -- 自主权授权（学习系统 P2：L0 自主 / L1 生效+告知 / L2 请求确认）
         CREATE TABLE IF NOT EXISTS autonomy_grants (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -173,6 +189,23 @@ def init_db():
             created_at REAL
         );
         CREATE INDEX IF NOT EXISTS idx_gaps_sid ON knowledge_gaps(sid, status);
+
+        -- 思考留痕（P1：可观测 / 可干预重放）
+        CREATE TABLE IF NOT EXISTS thought_trace (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            turn_id TEXT NOT NULL,
+            sid TEXT NOT NULL,
+            step INTEGER NOT NULL,
+            kind TEXT NOT NULL,          -- think / act / observe / check / reply
+            ref TEXT DEFAULT '',
+            content TEXT DEFAULT '',
+            score REAL,
+            latency_ms INTEGER,
+            snapshot TEXT,               -- think 步骤的消息快照，用于重放
+            created_at REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_trace_turn ON thought_trace(sid, turn_id, step);
+        CREATE INDEX IF NOT EXISTS idx_trace_created ON thought_trace(created_at);
     """)
     # memory_facts 增量字段（学习系统 P1；SQLite ALTER 无 IF NOT EXISTS，重复列报错即跳过）
     for ddl in (
@@ -813,6 +846,154 @@ def learning_journal_save(sid, kind, scope, input_range, output_summary, items_p
     return jid
 
 
+# ─── 思考留痕（P1） ──────────────────────────────────
+
+def thought_trace_add(sid, turn_id, step, kind, content="", ref="", score=None,
+                      latency_ms=None, snapshot=None):
+    """写一条思考留痕；调用方负责异常兜底（观测不能拖倒主链路）"""
+    conn = get_db()
+    try:
+        conn.execute(
+            "INSERT INTO thought_trace "
+            "(turn_id, sid, step, kind, ref, content, score, latency_ms, snapshot, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (turn_id, sid, step, kind, ref, (content or "")[:4000], score,
+             latency_ms, snapshot, time.time()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def thought_trace_turn(turn_id, sid=None):
+    """取一轮的完整轨迹（按 step 升序）"""
+    conn = get_db()
+    try:
+        sql = "SELECT * FROM thought_trace WHERE turn_id=?"
+        args = [turn_id]
+        if sid:
+            sql += " AND sid=?"
+            args.append(sid)
+        sql += " ORDER BY step"
+        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+    finally:
+        conn.close()
+
+
+def thought_trace_recent(sid=None, limit=20):
+    """最近的轮次概览（turn_id / 步骤数 / 时间）"""
+    conn = get_db()
+    try:
+        if sid:
+            rows = conn.execute(
+                "SELECT turn_id, sid, MIN(created_at) AS ts, COUNT(*) AS steps "
+                "FROM thought_trace WHERE sid=? GROUP BY turn_id "
+                "ORDER BY ts DESC LIMIT ?", (sid, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT turn_id, sid, MIN(created_at) AS ts, COUNT(*) AS steps "
+                "FROM thought_trace GROUP BY turn_id ORDER BY ts DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def thought_trace_stats(days=7, sid=None):
+    """P1.5 基线：按轮次统计路由覆盖、判分质量和各技能表现。"""
+    since = time.time() - days * 86400
+    where = "created_at >= ?"
+    args = [since]
+    if sid:
+        where += " AND sid=?"
+        args.append(sid)
+
+    conn = get_db()
+    try:
+        turn_row = conn.execute(
+            "SELECT COUNT(DISTINCT turn_id) AS turns, "
+            "COUNT(DISTINCT CASE WHEN ref <> '' THEN turn_id END) AS routed_turns "
+            f"FROM thought_trace WHERE kind='act' AND {where}",
+            args,
+        ).fetchone()
+        rows = conn.execute(
+            "SELECT id, turn_id, ref, content, score, latency_ms "
+            f"FROM thought_trace WHERE kind='check' AND {where} ORDER BY id",
+            args,
+        ).fetchall()
+    finally:
+        conn.close()
+
+    # 同一 turn 若意外写入多次 check，只采用最新一条，避免重复样本放大比率。
+    latest = {row["turn_id"]: row for row in rows}
+    overall = []
+    by_skill = {}
+    for row in latest.values():
+        try:
+            payload = json.loads(row["content"] or "{}")
+        except (json.JSONDecodeError, TypeError):
+            payload = {}
+        status = payload.get("status") if isinstance(payload, dict) else None
+        invalid = status not in ("pass", "low", "unavailable")
+        if invalid:
+            # 留痕损坏也无法提供有效判分，单列 invalid 便于区分遥测问题。
+            status = "unavailable"
+        item = (status, row["score"], row["latency_ms"], invalid)
+        overall.append(item)
+        by_skill.setdefault(row["ref"] or "unknown", []).append(item)
+
+    def _aggregate(items):
+        checks = len(items)
+        low = sum(item[0] == "low" for item in items)
+        unavailable = sum(item[0] == "unavailable" for item in items)
+        invalid = sum(item[3] for item in items)
+        judged = checks - unavailable
+        scores = [item[1] for item in items
+                  if item[0] in ("pass", "low") and isinstance(item[1], (int, float))]
+        latencies = [item[2] for item in items if isinstance(item[2], (int, float))]
+        return {
+            "checks": checks,
+            "judged": judged,
+            "passed": checks - unavailable - low,
+            "low": low,
+            "unavailable": unavailable,
+            "invalid": invalid,
+            "low_rate": round(low / judged, 4) if judged else None,
+            "unavailable_rate": round(unavailable / checks, 4) if checks else None,
+            "avg_score": round(sum(scores) / len(scores), 4) if scores else None,
+            "avg_latency_ms": round(sum(latencies) / len(latencies), 1) if latencies else None,
+        }
+
+    turns = turn_row["turns"] or 0
+    routed_turns = turn_row["routed_turns"] or 0
+    return {
+        "days": days,
+        "since": since,
+        "turns": turns,
+        "routed_turns": routed_turns,
+        "route_rate": round(routed_turns / turns, 4) if turns else None,
+        "check_coverage": round(len(latest) / routed_turns, 4) if routed_turns else None,
+        "overall": _aggregate(overall),
+        "skills": {name: _aggregate(items) for name, items in sorted(by_skill.items())},
+    }
+
+
+def thought_trace_prune(days=30):
+    """清理过期轨迹，返回删除条数"""
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            "DELETE FROM thought_trace WHERE created_at < ?",
+            (time.time() - days * 86400,),
+        )
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
+
+
 def learning_journal_last(sid, kind):
     """某 session 某类学习的最近一条记录（Distiller 取增量水位用）"""
     conn = get_db()
@@ -906,6 +1087,9 @@ def facts_sessions():
 
 # ─── Skill Tips（学习系统 P2） ─────────────────────────
 
+MAX_TIP_INJECTIONS_PER_SKILL = 3
+
+
 def skill_tips_save(skill, situation, tip, confidence=0.5, source_execution_id=None,
                     status="draft"):
     """保存一条技能技巧，返回 id。同技能同tip（相似度≥0.8）则叠加 evidence_count。"""
@@ -936,8 +1120,11 @@ def skill_tips_save(skill, situation, tip, confidence=0.5, source_execution_id=N
     return tid
 
 
-def skill_tips_load_active(skill, limit=5):
-    """某技能生效中的技巧（注入 prompt 用），按置信度×证据数排序"""
+def skill_tips_load_active(skill, limit=None):
+    """读取注入用 active tips；单技能最多 3 条，按置信度×证据数排序。"""
+    limit = MAX_TIP_INJECTIONS_PER_SKILL if limit is None else min(
+        int(limit), MAX_TIP_INJECTIONS_PER_SKILL,
+    )
     conn = get_db()
     rows = conn.execute(
         "SELECT id, situation, tip, confidence, evidence_count FROM skill_tips "
@@ -947,6 +1134,43 @@ def skill_tips_load_active(skill, limit=5):
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def skill_tips_merge(keep_id, drop_id, tip, situation=None):
+    """把同技能 active drop 合并进 keep，保留历史事件并退休 drop。"""
+    if keep_id == drop_id:
+        raise ValueError("keep_id 与 drop_id 不能相同")
+    if not (tip or "").strip():
+        raise ValueError("合并后的 tip 不能为空")
+    conn = get_db()
+    try:
+        keep = conn.execute("SELECT * FROM skill_tips WHERE id=?", (keep_id,)).fetchone()
+        drop = conn.execute("SELECT * FROM skill_tips WHERE id=?", (drop_id,)).fetchone()
+        if not keep or keep["status"] != "active":
+            raise ValueError(f"tip #{keep_id} 不存在或不是 active")
+        if not drop or drop["status"] != "active":
+            raise ValueError(f"tip #{drop_id} 不存在或不是 active")
+        if keep["skill"] != drop["skill"]:
+            raise ValueError("只能合并同技能 tip")
+        conn.execute(
+            "UPDATE skill_tips SET situation=?, tip=?, confidence=?, evidence_count=? WHERE id=?",
+            (
+                keep["situation"] if situation is None else situation,
+                tip.strip(),
+                max(keep["confidence"] or 0.5, drop["confidence"] or 0.5),
+                (keep["evidence_count"] or 1) + (drop["evidence_count"] or 1),
+                keep_id,
+            ),
+        )
+        conn.execute("UPDATE skill_tips SET status='retired' WHERE id=?", (drop_id,))
+        conn.commit()
+        row = conn.execute("SELECT * FROM skill_tips WHERE id=?", (keep_id,)).fetchone()
+        return dict(row)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def skill_tips_list(skill=None, status=None, limit=100):
@@ -981,6 +1205,63 @@ def skill_tips_get(tip_id):
     row = conn.execute("SELECT * FROM skill_tips WHERE id=?", (tip_id,)).fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+# ─── Tip 注入事件（学习系统 P2） ──────────────────────
+
+def tip_events_save_injected(turn_id, sid, skill, tip_ids):
+    """记录某轮注入的 tip；同轮同 tip 幂等，返回实际写入条数。"""
+    if not turn_id or not tip_ids:
+        return 0
+    conn = get_db()
+    now = time.time()
+    inserted = 0
+    for tip_id in dict.fromkeys(tip_ids):
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO tip_events "
+            "(turn_id, sid, skill, tip_id, event, created_at) VALUES (?,?,?,?,?,?)",
+            (turn_id, sid or "", skill, int(tip_id), "injected", now),
+        )
+        inserted += 1 if cur.rowcount > 0 else 0
+    conn.commit()
+    conn.close()
+    return inserted
+
+
+def tip_events_save_outcome(turn_id, score, detail=""):
+    """为某轮已注入的 tip 补写结果事件；同轮同 tip 幂等，返回实际写入条数。"""
+    if not turn_id:
+        return 0
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT sid, skill, tip_id FROM tip_events "
+        "WHERE turn_id=? AND event='injected'",
+        (turn_id,),
+    ).fetchall()
+    now = time.time()
+    inserted = 0
+    for row in rows:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO tip_events "
+            "(turn_id, sid, skill, tip_id, event, score, detail, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (turn_id, row["sid"], row["skill"], row["tip_id"],
+             "outcome", score, detail, now),
+        )
+        inserted += 1 if cur.rowcount > 0 else 0
+    conn.commit()
+    conn.close()
+    return inserted
+
+
+def tip_events_turn(turn_id):
+    """某轮的全部 tip 事件（injected 在前，outcome 在后）。"""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT * FROM tip_events WHERE turn_id=? ORDER BY id", (turn_id,)
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 # ─── Autonomy Grants（学习系统 P2） ────────────────────

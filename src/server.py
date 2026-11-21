@@ -10,6 +10,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -32,16 +34,27 @@ from . import db
 from . import tts
 from . import emotion
 
+# 对话温度：压低采样方差（同一问题不该给出互相矛盾的事实）。
+# 默认 0；想要更活泼的语气可设 CHAT_TEMPERATURE=0.3
+CHAT_TEMPERATURE = float(os.environ.get("CHAT_TEMPERATURE", "0"))
+
+# 最近一次对话时间：给后台重任务（STT 预加载等）让路，避免抢带宽造成尾延迟
+# 初值取启动时刻，保证 STT 预加载至少等 60s 再开始
+_last_chat_ts = time.time()
+
 # .mjs 必须按 JS 模块 MIME 返回，否则浏览器 import() 会报"Failed to fetch dynamically imported module"
 mimetypes.add_type("text/javascript", ".mjs")
 from . import llm
 from . import chat_parser
 from . import persona_extractor
 from . import stt
+from .reply_repair import repair_final_reply
+from .source_guard import build_source_guard
 from .skills import skill_manager
 from .skills.task_planner import TaskPlanner
 from .skills.skill_executor import SkillExecutor
 from .skills.base_skill import SkillContext
+from .skills.skill_router import mark_rejection, route_and_run
 from .preference_learner import get_preference_learner
 from .persona_growth import get_persona_growth_engine
 from .learning_scheduler import get_learning_scheduler
@@ -135,9 +148,14 @@ async def lifespan(app: FastAPI):
     # 启动自主学习调度器（学习系统 P1：静默提炼 + 周期巩固）
     learning_scheduler = get_learning_scheduler()
     await learning_scheduler.start()
-    # 预加载 STT 模型：首次加载约 10~20s，提前跑掉，避免用户第一句话卡在"识别中"
+    # 预加载 STT 模型：首次加载约 10~20s（首次还要下载 ~150MB），提前跑掉，
+    # 避免用户第一句话卡在"识别中"。但不能压着用户的首轮对话跑：
+    # 下载会挤占带宽，实测会把并发的检索请求从 3s 拖到 27s。
     async def _preload_stt():
         try:
+            # 等到最近一轮对话静默 60s 再加载，避免和在线对话抢带宽/CPU
+            while time.time() - _last_chat_ts < 60:
+                await asyncio.sleep(10)
             await stt.warmup()
         except Exception as e:
             print(f"[STT] 预加载失败（首次识别时会重试）: {e}", flush=True)
@@ -534,10 +552,7 @@ async def _roll_summary(sid: str, keep_recent: int = 10, trigger: int = 20):
             )},
             {"role": "user", "content": "\n".join(lines)},
         ]
-        loop = asyncio.get_event_loop()
-        text = await loop.run_in_executor(
-            None, lambda: llm.chat_once(msgs, temperature=0.3, max_tokens=220)
-        )
+        text = await llm.run_background(llm.chat_once, msgs, None, 0.3, 220)
         text = (text or "").strip()
         if not text:
             return
@@ -563,6 +578,12 @@ async def api_chat(req: ChatReq):
     db.session_get_or_create(req.sid)
     db.messages_save(req.sid, "user", req.message)
 
+    turn_id = uuid.uuid4().hex[:12]
+    _t0 = time.monotonic()
+    global _last_chat_ts
+    _last_chat_ts = time.time()
+    print(f"[T] {turn_id} start", flush=True)
+
     # 构建系统提示
     system_prompt = req.system_prompt or (
         "你是一个温柔但有自己的想法的女孩，说话像微信聊天不像写作文。"
@@ -573,6 +594,7 @@ async def api_chat(req: ChatReq):
 
     # 补充记忆事实（按与本句的相关度挑选，而不是固定取最重要的 8 条）
     _m_facts = ""
+    facts = []
     if "你记得" not in system_prompt:
         facts = _facts_for_query(req.sid, req.message, k=8)
         if facts:
@@ -607,15 +629,51 @@ async def api_chat(req: ChatReq):
         _m_growth = f"\n\n{persona_prompt}"
         system_prompt += _m_growth
 
+    # 技能路由：判断这轮要不要真的动手（默认不动；不确信、失败、超时都静默降级）
+    _m_skill = ""
+    _routed = None
+    try:
+        # 上一轮技能结果若被用户否定，先记失败，再处理本轮
+        mark_rejection(req.sid, req.message)
+        _routed = await route_and_run(req.sid, req.message, turn_id=turn_id)
+        if _routed:
+            _m_skill = _routed["injection"]
+            system_prompt += _m_skill
+    except Exception as e:
+        logging.warning(f"技能路由失败（已忽略）: {e}")
+
+    print(f"[T] {turn_id} router_done {time.monotonic() - _t0:.2f}s", flush=True)
+
+    # 思考留痕：act / observe（纯观测，失败不影响回复）
+    try:
+        if _routed:
+            meta = _routed.get("meta") or {}
+            db.thought_trace_add(
+                req.sid, turn_id, 2, "act",
+                content=f"调用 {meta.get('skill')}（置信度 {meta.get('confidence')}）",
+                ref=meta.get("skill", ""),
+            )
+            db.thought_trace_add(
+                req.sid, turn_id, 3, "observe",
+                content=f"素材 {meta.get('result_len', 0)} 字",
+                latency_ms=meta.get("elapsed_ms"),
+            )
+        else:
+            db.thought_trace_add(req.sid, turn_id, 2, "act", content="不动手（直接对话）")
+    except Exception as e:
+        logging.debug(f"[trace] act 留痕失败: {e}")
+
     # Step 0 基线：记录 chat 层 prompt 分层长度（纯观测）
     db.prompt_metrics_save(req.sid, "chat", {
         "frontend": len(req.system_prompt or "") or (
-            len(system_prompt) - len(_m_facts) - len(_m_summary) - len(_m_pref) - len(_m_growth)
+            len(system_prompt) - len(_m_facts) - len(_m_summary) - len(_m_pref)
+            - len(_m_growth) - len(_m_skill)
         ),
         "facts": len(_m_facts),
         "summary": len(_m_summary),
         "preference": len(_m_pref),
         "growth": len(_m_growth),
+        "skill": len(_m_skill),
     }, len(system_prompt))
 
     # 后台滚动摘要（积攒够一批才真正调用 LLM）
@@ -640,27 +698,97 @@ async def api_chat(req: ChatReq):
                 continue
             messages.append({"role": msg["role"], "content": content})
 
+    # 思考留痕：think（存上下文快照，供重放干预）
+    try:
+        db.thought_trace_add(
+            req.sid, turn_id, 1, "think",
+            content=(
+                f"事实 {len(facts)} 条 / 摘要 {'有' if _m_summary else '无'} / "
+                f"偏好 {'有' if _m_pref else '无'} / 人格 {'有' if _m_growth else '无'}"
+            ),
+            ref=",".join(str(f.get("id")) for f in facts[:8]),
+            snapshot=json.dumps(messages, ensure_ascii=False),
+        )
+    except Exception as e:
+        logging.debug(f"[trace] think 留痕失败: {e}")
+
+    print(f"[T] {turn_id} stream_start {time.monotonic() - _t0:.2f}s", flush=True)
+
+    # 普通闲聊保持默认输出预算；任务型回复放宽，避免代码/来源说明被截断。
+    reply_max_tokens = 1024 if _routed else 512
+
     async def generate():
         full_reply = ""
-        async for chunk in llm.chat_stream(messages):
+        # researcher 回复只允许引用本轮真实检索到的来源，伪造链接在流式阶段就被拦下
+        guard = None
+        if _routed and _routed.get("skill") == "researcher":
+            # 用户自己贴过的链接也允许复述，不能当成伪造来源
+            guard = build_source_guard(
+                _routed.get("data"), f"{_routed.get('output', '')}\n{req.message}",
+            )
+
+        async for chunk in llm.chat_stream(
+            messages, temperature=CHAT_TEMPERATURE, max_tokens=reply_max_tokens
+        ):
+            if guard:
+                chunk = guard.feed(chunk)
+            if not chunk:
+                continue
+            if not full_reply:
+                print(f"[T] {turn_id} first_chunk {time.monotonic() - _t0:.2f}s", flush=True)
             full_reply += chunk
             data = json.dumps({"type": "text", "content": chunk}, ensure_ascii=False)
             yield f"data: {data}\n\n"
+
+        if guard:
+            tail = guard.flush()
+            if tail:
+                full_reply += tail
+                data = json.dumps({"type": "text", "content": tail}, ensure_ascii=False)
+                yield f"data: {data}\n\n"
 
         # 保存 assistant 回复（过滤错误信息、空内容、尾部空 JSON 数组）
         clean_reply = re.sub(r'\n\n\[\s*\]', '', full_reply).strip()
         clean_reply = re.sub(r'\[DeepSeek\s*错误\][^\n]*', '', clean_reply).strip()
         clean_reply = re.sub(r'\[Ollama\s*错误\][^\n]*', '', clean_reply).strip()
+
+        # 必要交付物补救：模型转述时若把代码/来源删掉，从技能结果里补回
+        repair = ""
+        if _routed:
+            try:
+                repair = repair_final_reply(
+                    _routed["skill"], req.message, _routed["output"], clean_reply,
+                    _routed.get("data", {}),
+                )
+            except Exception as e:
+                logging.debug(f"[reply-repair] 补救失败（已忽略）: {e}")
+        if repair:
+            clean_reply = f"{clean_reply}\n\n{repair}".strip()
+            data = json.dumps({"type": "text", "content": f"\n\n{repair}"}, ensure_ascii=False)
+            yield f"data: {data}\n\n"
+
         # 如果清理后为空或太短，不保存
         if clean_reply and len(clean_reply) > 1:
             db.messages_save(req.sid, "assistant", clean_reply)
+            try:
+                db.thought_trace_add(req.sid, turn_id, 4, "reply", content=clean_reply)
+            except Exception as e:
+                logging.debug(f"[trace] reply 留痕失败: {e}")
 
         # 通知学习调度器：一轮对话完成（静默 5 分钟后触发增量提炼）
         get_learning_scheduler().notify_turn(req.sid)
+        print(f"[T] {turn_id} done {time.monotonic() - _t0:.2f}s", flush=True)
 
         # 后台提取记忆（非阻塞，fire-and-forget）
         asyncio.create_task(_extract_and_save_facts(req.sid, req.message, full_reply))
-        
+
+        # 技能结果在回复完成后异步判分；不增加前台首字延迟
+        if _routed:
+            asyncio.create_task(_check_and_trace(
+                req.sid, turn_id, req.message,
+                _routed["skill"], _routed["output"], clean_reply,
+            ))
+
         # 后台学习用户偏好（非阻塞）
         asyncio.create_task(_learn_preferences(req.sid, req.message, full_reply))
 
@@ -907,11 +1035,94 @@ async def api_persona_growth(sid: str = ""):
 async def _extract_and_save_facts(sid: str, user_msg: str, assistant_msg: str):
     """后台任务：从对话中提取记忆并保存"""
     try:
-        facts = llm.extract_facts(user_msg, assistant_msg)
+        # extract_facts 是 urllib 同步调用，必须丢到后台单线程队列：
+        # 既不能阻塞事件循环，也不能和前台合成并发抢 DeepSeek
+        facts = await llm.run_background(llm.extract_facts, user_msg, assistant_msg)
         if facts:
             db.facts_save_batch(sid, facts)
     except Exception:
         pass  # 提取失败不影响对话
+
+
+async def _check_and_trace(sid: str, turn_id: str, user_msg: str,
+                           skill_name: str, reference: str, reply: str):
+    """后台 Check：LLM 判分 + 硬校验；低分轨迹进入失败样本池。"""
+    started = time.monotonic()
+    hard_issues = []
+    if not reply.strip():
+        hard_issues.append("最终回复为空")
+    if re.search(r"\[(?:DeepSeek|Ollama)\s*错误\]|所有后端都暂时不可用", reply):
+        hard_issues.append("最终回复包含后端错误")
+    reference_citations = set(re.findall(r"\[(\d+)\]", reference))
+    reply_citations = set(re.findall(r"\[(\d+)\]", reply))
+    unknown_citations = sorted(reply_citations - reference_citations, key=int)
+    if unknown_citations:
+        hard_issues.append("引用编号无来源：" + ",".join(unknown_citations))
+
+    try:
+        verdict = await llm.run_background(
+            llm.judge_reply, user_msg, skill_name, reference, reply
+        )
+    except Exception as e:
+        # 判分不可用不等于结果低分；保留硬校验和错误类型，等待下次重放。
+        try:
+            db.thought_trace_add(
+                sid, turn_id, 5, "check",
+                content=json.dumps({
+                    "status": "unavailable",
+                    "error": e.__class__.__name__,
+                    "hard_issues": hard_issues,
+                }, ensure_ascii=False),
+                ref=skill_name,
+                latency_ms=int((time.monotonic() - started) * 1000),
+            )
+        except Exception as trace_error:
+            logging.debug(f"[trace] check 异常留痕失败: {trace_error}")
+        logging.info(f"[check] {turn_id} 判分不可用（{e.__class__.__name__}）")
+        return
+
+    score = verdict["score"]
+    issues = hard_issues + [i for i in verdict["issues"] if i not in hard_issues]
+    passed = not hard_issues and verdict["passed"] and score >= 0.6
+    latency_ms = int((time.monotonic() - started) * 1000)
+    content = json.dumps({
+        "status": "pass" if passed else "low",
+        "passed": passed,
+        "issues": issues,
+        "feedback": verdict["feedback"],
+    }, ensure_ascii=False)
+    try:
+        db.thought_trace_add(
+            sid, turn_id, 5, "check", content=content,
+            ref=skill_name, score=score, latency_ms=latency_ms,
+        )
+    except Exception as e:
+        logging.debug(f"[trace] check 留痕失败: {e}")
+
+    # P2 采纳追踪：给本轮注入过的 tip 补写结果事件（同轮幂等）
+    try:
+        db.tip_events_save_outcome(turn_id, score, "pass" if passed else "low")
+    except Exception as e:
+        logging.debug(f"[tip] 结果事件写入失败: {e}")
+
+    if not passed:
+        try:
+            db.review_queue_add(sid, "low_score_trace", {
+                "turn_id": turn_id,
+                "skill": skill_name,
+                "score": score,
+                "issues": issues,
+                "feedback": verdict["feedback"],
+                "user_msg": user_msg[:1000],
+                "reference": reference[:2000],
+                "reply": reply[:4000],
+            })
+        except Exception as e:
+            logging.warning(f"[check] 低分样本入库失败: {e}")
+    logging.info(
+        f"[check] {turn_id} {skill_name} score={score:.2f} "
+        f"passed={passed} latency={latency_ms}ms"
+    )
 
 
 async def _learn_preferences(sid: str, user_msg: str, assistant_msg: str):
@@ -938,7 +1149,7 @@ class ExtractFactsReq(BaseModel):
 @app.post("/api/extract-facts", summary="从对话中提取记忆（不保存对话记录）")
 async def api_extract_facts(req: ExtractFactsReq):
     """专用记忆提取接口，不会污染 messages 表"""
-    facts = llm.extract_facts(req.user_msg, req.ai_reply)
+    facts = await llm.run_background(llm.extract_facts, req.user_msg, req.ai_reply)
     if facts:
         db.facts_save_batch(req.sid, facts)
     return {"ok": True, "facts": facts}
@@ -1248,6 +1459,14 @@ async def api_persona_prompt(sid: str = Query(...)):
 @app.get("/api/prompt-metrics", summary="Prompt 分层长度基线统计（人格蒸馏 Step 0）")
 async def api_prompt_metrics(days: int = Query(7, ge=1, le=90)):
     return {"ok": True, **db.prompt_metrics_stats(days)}
+
+
+@app.get("/api/thought-metrics", summary="思考与判分指标基线（P1.5）")
+async def api_thought_metrics(
+    days: int = Query(7, ge=1, le=90),
+    sid: str = Query(""),
+):
+    return {"ok": True, **db.thought_trace_stats(days, sid or None)}
 
 # ─── Learning（学习系统 P1） ──────────────────────────
 

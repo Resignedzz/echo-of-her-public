@@ -13,11 +13,22 @@ from ..llm import reflect_execution
 
 log = logging.getLogger(__name__)
 
+# 测试/验收批次不参与复盘：避免脚本对话继续生成 tip 污染技能 prompt
+TEST_SID_PREFIXES = ("replay-", "m2-", "p2-live-")
+
+
+def should_reflect(sid: str) -> bool:
+    """真实用户会话才复盘；replay / m2 / p2-live 等验收批次直接跳过。"""
+    return not (sid or "").strip().startswith(TEST_SID_PREFIXES)
+
 
 def reflect_after_execution(skill_name: str, success: bool, confidence: float,
                             iterations: int, refine_count: int, duration: float,
-                            error: str = "") -> None:
+                            error: str = "", sid: str = "") -> None:
     """同步复盘入口（在后台线程里跑）。永不抛异常。"""
+    if not should_reflect(sid):
+        log.info(f"[SkillReflector] 跳过测试会话复盘: {sid}")
+        return
     try:
         known = [r["tip"] for r in db.skill_tips_list(skill=skill_name, limit=20)]
         tips = reflect_execution(
@@ -61,7 +72,7 @@ def reflect_after_execution(skill_name: str, success: bool, confidence: float,
 
 def schedule_reflection(skill_name: str, success: bool, confidence: float,
                         iterations: int, refine_count: int, duration: float,
-                        error: str = "") -> None:
+                        error: str = "", sid: str = "") -> None:
     """在事件循环里以后台任务方式触发复盘；无事件循环则跳过。"""
     try:
         loop = asyncio.get_running_loop()
@@ -69,6 +80,6 @@ def schedule_reflection(skill_name: str, success: bool, confidence: float,
         return
     task = loop.create_task(asyncio.to_thread(
         reflect_after_execution, skill_name, success, confidence,
-        iterations, refine_count, duration, error,
+        iterations, refine_count, duration, error, sid,
     ))
     task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)

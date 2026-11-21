@@ -1,0 +1,332 @@
+"""技能路由 —— 判断这轮对话要不要真的动手，动手就用哪个技能。
+
+设计原则（宁缺勿滥）：
+1. 默认不动手：只有出现明确的任务型请求才进入判定，闲聊与情绪表达一律跳过
+2. 不确定就放弃：LLM 判定置信度低于阈值直接当作"不动手"
+3. 失败静默：任何异常都退化成"这轮不调用技能"，绝不影响聊天主链路
+4. 结果注入而非直出：技能产出作为参考资料交给她，用自己的语气转述
+
+本模块只做"选择与运用"，不负责创建新技能。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+
+from .. import db, llm, tip_tracking
+from . import skill_manager
+from .base_skill import SkillContext
+
+log = logging.getLogger(__name__)
+# 路由日志独立输出：uvicorn 默认只放行自己的 logger，不挂 handler 会全部丢失
+if not log.handlers:
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("%(message)s"))
+    log.addHandler(_h)
+    log.setLevel(logging.INFO)
+    log.propagate = False
+
+
+def _journal(sid: str, ok: bool, summary: str, skill: str = "") -> None:
+    """记录一次路由判定，用于统计触发率/放弃率/成败（失败不影响主链路）。"""
+    try:
+        db.learning_journal_save(
+            sid, "route", "skill" if ok else "skip", skill, summary[:80], 1 if ok else 0,
+        )
+    except Exception as e:
+        log.warning(f"[router] 留痕失败（已忽略）: {e}")
+
+MIN_CONFIDENCE = 0.65      # 低于此置信度一律不动手
+CLASSIFY_TIMEOUT = 5.0     # 意图判定超时（秒）
+EXEC_TIMEOUT = 20.0        # 技能执行超时（秒）
+MAX_INJECT_CHARS = 1200    # 注入参考资料的最大长度
+WRITER_DELIVERY_RULES = (
+    " 用户要求整理/总结时，直接交付整理结果；不要说“你已经整理好了”或评价用户的整理成果，"
+    "也不要在结果后追问用途或询问是否继续。"
+)
+
+# 规则路由：默认模式。零延迟、可复现；LLM 判定作为可选模式（skill_router.mode=llm）
+# 顺序有意义：先匹配更具体的意图，避免"帮我写个代码"被判成 writer
+RULE_MAP = (
+    ("coder", ("写个代码", "写代码", "代码", "报错", "函数", "脚本", "调试", "算法")),
+    ("writer", ("写一份", "写个", "总结一下", "整理一下", "文案", "邮件", "翻译")),
+    ("researcher", ("帮我查", "查一下", "查查", "搜一下", "搜索", "资料",
+                    "是什么", "什么是", "如何", "为什么", "介绍", "对比", "区别",
+                    "分析一下", "研究")),
+)
+PARAM_KEY = {"coder": "task", "writer": "topic", "researcher": "query"}
+# 用户否定信号：用于给上一轮技能结果记失败
+REJECT_CUES = (
+    "不对", "不是这个", "不是我要", "我说的是", "你错了", "答非所问",
+    "重新说", "没听懂", "不对吧", "这不对",
+)
+
+# 任务型线索：没有这些词基本不可能是"要她做事"
+GATE_CUES = (
+    "查一下", "查查", "帮我查", "搜一下", "搜搜", "帮我搜", "搜索",
+    "最新", "资料", "是什么", "什么是", "怎么做", "如何", "为什么",
+    "介绍", "对比", "区别", "总结一下", "整理一下", "写一份", "写个",
+    "翻译", "代码", "函数", "脚本", "调试", "算法", "报错", "文案", "邮件", "论文", "研究", "分析一下",
+    # 时效性/事实性名词：这类词本身就意味着要找外部信息
+    "天气", "气温", "新闻", "股价", "比分", "汇率", "油价", "票价",
+    "航班", "车次", "多少钱", "几点开始", "上映", "开幕",
+)
+
+# 情绪/闲聊线索：出现即优先否决，避免"我好累为什么这样"被误判成检索
+VETO_CUES = (
+    "好累", "难过", "想你", "陪我", "抱抱", "哈哈", "嘿嘿", "晚安",
+    "早安", "在吗", "睡觉", "想哭", "好烦", "委屈", "心疼",
+    # 自我指涉的情绪句式：几乎不会是事实性提问
+    "为什么我", "我总是", "我是不是", "不想", "算了", "难受",
+    "孤单", "我没事", "没什么",
+    # 主观评价句式：是在征求意见，不是要查事实
+    "我觉得", "你觉得", "你怎么看", "挺好的", "好像", "感觉",
+)
+# 强任务线索：即使命中否决词，也按任务处理
+STRONG_CUES = (
+    "帮我查", "帮我搜", "搜索", "翻译", "写一份", "写个代码", "代码", "报错",
+)
+
+# 时效性提示词：命中即认为需要联网，走 researcher
+_FRESH_HINT = ("天气", "气温", "新闻", "股价", "汇率", "比分",
+               "航班", "车次", "油价", "票价", "上映")
+
+CLASSIFY_PROMPT = """你是技能调度器。判断用户这句话是否需要调用技能来完成。
+
+可用技能：
+{skills}
+
+判定规则：
+1. 纯聊天、情绪表达、寒暄、撒娇 → need=false
+2. 需要查询事实/资料、写文章、写或调试代码 → need=true
+3. 拿不准 → need=false（宁可不动手）
+4. params 只填你能从这句话里确定的值；query 用用户的原意，不要改写扩写
+
+只输出 JSON：
+{{"need": true/false, "skill": "技能名", "params": {{}}, "confidence": 0~1, "reason": "一句话"}}"""
+
+
+def _extract_json(text: str) -> dict | None:
+    if not text:
+        return None
+    text = re.sub(r"^```(?:json)?\s*", "", text.strip())
+    text = re.sub(r"\s*```$", "", text)
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(text[start:end + 1])
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _gate(message: str) -> bool:
+    """廉价闸门：先排除明显不该动手的句子，省掉一次 LLM 调用。"""
+    msg = (message or "").strip()
+    if len(msg) < 4:
+        return False
+    strong = any(c in msg for c in STRONG_CUES)
+    if not strong and any(c in msg for c in VETO_CUES):
+        return False
+    return any(c in msg for c in GATE_CUES)
+
+
+def _skill_catalog() -> str:
+    lines = []
+    for s in skill_manager.list_skills():
+        params = s.get("params_schema") or {}
+        required = [k for k, v in params.items() if v.get("required")]
+        lines.append(
+            f"- {s['name']}（{s.get('display_name', '')}）：{s.get('description', '')}"
+            f"｜必填参数：{','.join(required) or '无'}"
+        )
+    return "\n".join(lines) or "（当前没有可用技能）"
+
+
+def mark_rejection(sid: str, message: str) -> None:
+    """用户否定上一轮技能产出时，补一条失败留痕（用于成功率归因）。"""
+    if not any(c in (message or "") for c in REJECT_CUES):
+        return
+    try:
+        for r in db.learning_journal_list(sid=sid, limit=20):
+            if r.get("scope") != "skill":
+                continue
+            if time.time() - (r.get("ran_at") or 0) > 1800:  # 超过 30 分钟不算
+                return
+            skill = r.get("input_range", "")
+            db.learning_journal_save(
+                sid, "route", "fail", skill,
+                f"用户否定上一轮 {skill} 的结果", 0,
+            )
+            log.info(f"[router] 上一轮 {skill} 被否定，已记失败")
+            return
+    except Exception as e:
+        log.warning(f"[router] 否定归因失败（已忽略）: {e}")
+
+
+def _rule_decide(message: str) -> dict | None:
+    """规则选技能：只认显式动作词，命中即用，延迟为 0。"""
+    for skill, cues in RULE_MAP:
+        if any(c in message for c in cues):
+            return {
+                "need": True,
+                "skill": skill,
+                "params": {PARAM_KEY[skill]: message},
+                "confidence": 0.8,
+                "reason": "规则命中",
+            }
+    # 时效性事实类：没有显式动作词，但也必须联网查
+    if any(w in message for w in _FRESH_HINT):
+        return {
+            "need": True,
+            "skill": "researcher",
+            "params": {PARAM_KEY["researcher"]: message},
+            "confidence": 0.75,
+            "reason": "时效性事实",
+        }
+    return None
+
+
+def _mode() -> str:
+    try:
+        return (db.profile_get("skill_router.mode", "rules") or "rules").lower()
+    except Exception:
+        return "rules"
+
+
+async def _classify(sid: str, message: str) -> dict | None:
+    """让 LLM 做一次判定；超时、解析失败、低置信度都返回 None。"""
+    messages = [
+        {"role": "system", "content": CLASSIFY_PROMPT.format(skills=_skill_catalog())},
+        {"role": "user", "content": message},
+    ]
+    try:
+        raw = await asyncio.wait_for(
+            asyncio.to_thread(llm.chat_once, messages, None, 0.1, 200),
+            timeout=CLASSIFY_TIMEOUT,
+        )
+    except Exception as e:
+        log.info(f"[router] 判定跳过（{e.__class__.__name__}）")
+        _journal(sid, False, f"判定跳过：{e.__class__.__name__}")
+        return None
+
+    data = _extract_json(raw or "")
+    if not data:
+        # LLM 不可用时返回的是错误提示串，不能误记成"模型判定不需要"
+        unavailable = bool(raw) and raw.lstrip().startswith("[") and "错误" in raw
+        reason = "判定不可用：LLM 未配置或不可达" if unavailable else "判定不需要动手"
+        log.info(f"[router] {reason}")
+        _journal(sid, False, reason)
+        return None
+    if not data.get("need"):
+        log.info("[router] 判定不需要动手")
+        _journal(sid, False, "判定不需要动手")
+        return None
+    try:
+        confidence = float(data.get("confidence", 0))
+    except Exception:
+        _journal(sid, False, "置信度字段异常")
+        return None
+    if confidence < MIN_CONFIDENCE:
+        log.info(f"[router] 置信度不足 {confidence:.2f}，不动手")
+        _journal(sid, False, f"置信度不足 {confidence:.2f}")
+        return None
+    if not skill_manager.get_skill(data.get("skill", "")):
+        log.info(f"[router] 技能不存在: {data.get('skill')}")
+        _journal(sid, False, f"技能不存在：{data.get('skill')}")
+        return None
+    return data
+
+
+async def route_and_run(sid: str, message: str, turn_id: str | None = None) -> dict | None:
+    """判定并按需执行技能。返回 {"skill", "injection"} 或 None。永不抛异常。"""
+    t0 = time.monotonic()
+    try:
+        if (db.profile_get("skill_router.enabled", "1") or "1") == "0":
+            return None
+        if not _gate(message):
+            return None
+
+        if _mode() == "rules":
+            decision = _rule_decide(message)
+            if not decision:
+                return None
+        else:
+            decision = await _classify(sid, message)
+            if not decision:
+                return None
+
+        skill_name = decision["skill"]
+        params = decision.get("params") or {}
+        if not isinstance(params, dict):
+            params = {}
+
+        ctx = SkillContext(user_input=message, session_id=sid)
+        # 检索类技能要联网 + 合成，20s 不够；单独放宽，避免"搜索成功但被超时丢掉"
+        exec_timeout = 45.0 if skill_name == "researcher" else EXEC_TIMEOUT
+        # P2 采纳追踪：把本轮 turn 绑定到技能执行上下文，供 tip 注入留痕
+        token = tip_tracking.bind_turn(turn_id, sid, skill_name) if turn_id else None
+        try:
+            result = await asyncio.wait_for(
+                skill_manager.execute_skill(skill_name, ctx, **params),
+                timeout=exec_timeout,
+            )
+        finally:
+            if token is not None:
+                tip_tracking.reset_turn(token)
+        if not result.success or not (result.output or "").strip():
+            log.info(f"[router] {skill_name} 未产出可用结果："
+                     f"success={result.success} err={result.error}")
+            _journal(sid, False, f"{skill_name} 无可用产出")
+            return None
+
+        output = result.output.strip()
+        if len(output) > MAX_INJECT_CHARS:
+            output = output[:MAX_INJECT_CHARS] + "……"
+
+        elapsed = time.monotonic() - t0
+        _journal(
+            sid, True,
+            f"调用 {skill_name}：{decision.get('reason', '')[:40]}｜{elapsed:.1f}s",
+            skill_name,
+        )
+        log.info(f"[router] 已调用 {skill_name}（置信度 {decision.get('confidence')}，{elapsed:.1f}s）")
+
+        _preserve_rules = (
+            "用户明确要求的交付物、链接和引用编号必须原样保留；"
+            "只有解释部分才用你自己的语气，不能只反问或延后交付。"
+        )
+        if skill_name == "coder":
+            _preserve_rules += " 用户要求写代码/函数/脚本/算法/调试时，最终回复必须直接给出完整代码块。"
+        elif skill_name == "researcher":
+            _preserve_rules += " 用户要求来源/链接/引用/官方出处时，最终回复必须保留 [n] 或链接，不能只笼统说来自官方。"
+        elif skill_name == "writer":
+            _preserve_rules += WRITER_DELIVERY_RULES
+        injection = (
+            "\n\n### 参考资料（你刚刚动手查/做出来的；用它回答，但别整段照搬。"
+            f"{_preserve_rules}）\n{output}"
+        )
+        return {
+            "skill": skill_name,
+            "injection": injection,
+            "output": output,
+            "data": getattr(result, "data", None) or {},
+            "meta": {
+                "skill": skill_name,
+                "elapsed_ms": int(elapsed * 1000),
+                "result_len": len(output),
+                "confidence": decision.get("confidence"),
+            },
+        }
+    except asyncio.TimeoutError:
+        log.info("[router] 技能执行超时，这轮照常聊天")
+        _journal(sid, False, "技能执行超时")
+        return None
+    except Exception as e:
+        log.warning(f"[router] 路由失败（已忽略）: {e}")
+        _journal(sid, False, f"路由异常：{e.__class__.__name__}")
+        return None

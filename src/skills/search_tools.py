@@ -9,18 +9,63 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
 import re
+import time
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta
 from dataclasses import dataclass, field
 from typing import Optional
 
 import aiohttp
 
 log = logging.getLogger(__name__)
+
+# 搜索结果缓存：同一查询 30 分钟内不再请求（SerpAPI 按次计费，避免重复烧额度）
+SEARCH_CACHE_TTL = 1800
+SEARCH_CACHE_MAX = 128
+_SEARCH_CACHE: dict[tuple, tuple[float, "SearchResponse"]] = {}
+
+
+def _remember(key: tuple, resp: "SearchResponse") -> None:
+    if len(_SEARCH_CACHE) >= SEARCH_CACHE_MAX:
+        _SEARCH_CACHE.pop(next(iter(_SEARCH_CACHE)))
+    _SEARCH_CACHE[key] = (time.time(), resp)
+
+
+# ─── 时效性处理：时政/天气类查询必须用到最新页面 ─────────────
+
+_FRESH_WORDS = ("天气", "今天", "明天", "昨天", "现在", "最新", "新闻",
+                "股价", "比分", "汇率", "油价", "票价")
+_DATE_FORMATS = ("%b %d, %Y", "%B %d, %Y", "%Y-%m-%d", "%Y/%m/%d",
+                 "%d %b %Y", "%Y年%m月%d日", "%m/%d/%Y")
+
+
+def _wants_fresh(query: str) -> bool:
+    return any(w in query for w in _FRESH_WORDS)
+
+
+def _parse_date(text) -> datetime | None:
+    """尽力解析搜索结果里的发布日期；解析不了返回 None"""
+    if not text:
+        return None
+    t = str(text).strip()[:32]
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(t, fmt)
+        except ValueError:
+            continue
+    m = re.search(r"(\d{4})[-/年.](\d{1,2})[-/月.](\d{1,2})", t)
+    if m:
+        try:
+            return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    return None
 
 
 @dataclass
@@ -371,7 +416,7 @@ class LocalKnowledgeBase:
         # 分割：按标点、常见虚词、空格
         # 用多个分隔符来切分
         parts = _re.split(
-            r'[，。、；：？！,.?!;:《》""''\s]+'  # 标点
+            r"[，。、；：？！,.?!;:《》“”‘’\s]+"  # 标点
             r'|的|和|与|及|或|在|有|是|被|让|把|将',  # 虚词
             q
         )
@@ -473,7 +518,7 @@ class WikipediaSearch:
             }
             url = cls.API_BASE + "?" + urllib.parse.urlencode(search_params)
             req = urllib.request.Request(url, headers={"User-Agent": cls.USER_AGENT})
-            with urllib.request.urlopen(req, timeout=8) as r:
+            with urllib.request.urlopen(req, timeout=6) as r:
                 data = json.loads(r.read().decode("utf-8"))
 
             search_results = data.get("query", {}).get("search", [])
@@ -489,7 +534,7 @@ class WikipediaSearch:
             }
             extract_url = cls.API_BASE + "?" + urllib.parse.urlencode(extract_params)
             req2 = urllib.request.Request(extract_url, headers={"User-Agent": cls.USER_AGENT})
-            with urllib.request.urlopen(req2, timeout=8) as r2:
+            with urllib.request.urlopen(req2, timeout=6) as r2:
                 extract_data = json.loads(r2.read().decode("utf-8"))
             pages = extract_data.get("query", {}).get("pages", {})
 
@@ -568,7 +613,7 @@ class SerpAPISearch:
 
             url = f"{cls.API_URL}?{urllib.parse.urlencode(params)}"
 
-            timeout = aiohttp.ClientTimeout(total=15, connect=5)
+            timeout = aiohttp.ClientTimeout(total=6, connect=3)
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(url) as r:
                     if r.status != 200:
@@ -578,29 +623,56 @@ class SerpAPISearch:
 
             # 解析有机搜索结果
             organic = data.get("organic_results", [])
-            count = 0
-            for item in organic:
-                if count >= limit:
-                    break
+            parsed_items = []
+            for idx, item in enumerate(organic):
                 title = item.get("title", "")
                 snippet = item.get("snippet", "")
                 link = item.get("link", "")
                 if not title or not link:
                     continue
+                date_str = item.get("date", "")
+                parsed_items.append({
+                    "title": title,
+                    "snippet": snippet,
+                    "link": link,
+                    "position": item.get("position", idx + 1),
+                    "date": date_str,
+                    "published": _parse_date(date_str),
+                })
 
-                # 提取相关评分（SerpAPI 按相关性排序，位置越前越相关）
-                position = item.get("position", count + 1)
-                relevance = max(0.3, 1.0 - (position - 1) * 0.1)
+            if _wants_fresh(query):
+                # 时效性查询：丢掉 7 天前的旧页面，再按发布时间倒序
+                cutoff = datetime.now() - timedelta(days=7)
+                kept = [x for x in parsed_items
+                        if x["published"] is None or x["published"] >= cutoff]
+                if kept:
+                    parsed_items = kept
+                parsed_items.sort(
+                    key=lambda x: x["published"] or datetime.min, reverse=True)
 
+                # 只保留同一天（±2天）的页面：跨日期的数据混用会导致数字互相打架
+                dated = [x for x in parsed_items if x["published"]]
+                if dated:
+                    newest = max(x["published"] for x in dated)
+                    bucket = [x for x in dated
+                              if (newest - x["published"]).days <= 2]
+                    if len(bucket) >= 2:
+                        parsed_items = sorted(
+                            bucket, key=lambda x: x["published"], reverse=True)
+
+            for item in parsed_items[:limit]:
+                relevance = max(0.3, 1.0 - (item["position"] - 1) * 0.1)
+                snippet = item["snippet"]
+                if item["date"]:
+                    snippet = f"【{item['date']}】{snippet}"
                 resp.results.append(SearchResult(
-                    title=title,
+                    title=item["title"],
                     snippet=snippet,
-                    url=link,
+                    url=item["link"],
                     source="SerpAPI",
                     relevance=relevance,
-                    raw={"position": position},
+                    raw={"position": item["position"], "date": item["date"]},
                 ))
-                count += 1
 
             resp.total = data.get("search_information", {}).get("total_results", 0)
 
@@ -621,6 +693,11 @@ class SerpAPISearch:
 #  统一搜索接口
 # ═══════════════════════════════════════════════════════
 
+# 单个搜索源只返回极少数结果时继续尝试后续源，
+# 避免一次超时就把整轮搜索锁死在 1 条素材上
+MIN_USEFUL_RESULTS = 3
+
+
 async def web_search(
     query: str,
     limit: int = 5,
@@ -628,10 +705,26 @@ async def web_search(
 ) -> SearchResponse:
     """
     统一搜索接口
-    
-    按顺序尝试搜索源，第一个有结果就返回。
+
+    按顺序尝试搜索源并合并去重：
+    - 结果达到 MIN_USEFUL_RESULTS 条就停止，避免多余请求与计费；
+    - 首个源失败或结果过少时继续尝试后续源，而不是直接返回残缺结果；
+    - 相同查询 30 分钟内走缓存，避免重复计费与重复等待。
+
     默认优先级：SerpAPI（有key时）→ 本地知识库 → 维基百科
     """
+    cache_key = (
+        re.sub(r"\s+", "", query).lower(),
+        limit,
+        tuple(sources) if sources else None,
+    )
+    cached = _SEARCH_CACHE.get(cache_key)
+    if cached and time.time() - cached[0] < SEARCH_CACHE_TTL:
+        resp = copy.copy(cached[1])
+        resp.results = list(cached[1].results)
+        log.info(f"搜索命中缓存：{query}")
+        return resp
+
     if sources is None:
         # 如果配置了 SerpAPI key，优先使用真实搜索
         if SerpAPISearch.is_available():
@@ -640,6 +733,9 @@ async def web_search(
             sources = ["local_kb", "wikipedia"]
 
     last_error = ""
+    merged: list[SearchResult] = []
+    seen: set[str] = set()
+    used_sources: list[str] = []
 
     for source in sources:
         try:
@@ -652,16 +748,34 @@ async def web_search(
             else:
                 continue
 
-            if result.results:
-                return result
             if result.error:
                 last_error = result.error
+            if result.results:
+                used_sources.append(result.source or source)
+            for item in result.results:
+                key = (getattr(item, "url", "") or item.title).strip().lower()
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                merged.append(item)
+            if len(merged) >= MIN_USEFUL_RESULTS:
+                break
 
         except Exception as e:
             log.warning(f"搜索源 {source} 失败: {e}")
             last_error = str(e)
 
-    resp = SearchResponse(query=query, error=last_error or "未找到相关结果")
+    if not merged:
+        return SearchResponse(query=query, error=last_error or "未找到相关结果")
+
+    merged = merged[: max(limit, MIN_USEFUL_RESULTS)]
+    resp = SearchResponse(
+        query=query,
+        results=merged,
+        total=len(merged),
+        source=" + ".join(used_sources),
+    )
+    _remember(cache_key, resp)
     return resp
 
 

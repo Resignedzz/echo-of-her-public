@@ -66,5 +66,5 @@ voice_samples
 assets/_tts_*.mp3
 
 # 录制工具与原始素材（脚本自动下载/生成）
-tools/
+/tools/
 docs/demo/

@@ -180,6 +180,7 @@ class Skill:
                 schedule_reflection(
                     self.name, result.success, result.confidence,
                     iterations, refine_count, result.duration, "",
+                    sid=ctx.session_id,
                 )
             except Exception:
                 pass
@@ -214,6 +215,7 @@ class Skill:
                 from .skill_reflector import schedule_reflection
                 schedule_reflection(
                     self.name, False, 0.0, iterations, 0, duration, str(e),
+                    sid=ctx.session_id,
                 )
             except Exception:
                 pass

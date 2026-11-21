@@ -293,12 +293,15 @@ class WriterSkill(Skill):
 请输出完整文章："""
 
         try:
+            # 默认 512 tokens 会把 medium/long 文章截成半句，按目标长度给足生成预算。
+            output_tokens = {"short": 768, "medium": 1536, "long": 3072}.get(length, 1536)
             article = llm.chat_once(
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_msg},
                 ],
                 temperature=0.8,
+                max_tokens=output_tokens,
             )
             return article.strip()
         except Exception as e:

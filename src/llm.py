@@ -11,6 +11,8 @@ import asyncio
 
 import aiohttp
 
+from concurrent.futures import ThreadPoolExecutor
+
 from .config import (
     LLM_BACKEND,
     DEEPSEEK_API_KEY,
@@ -21,6 +23,16 @@ from .config import (
 )
 
 log = logging.getLogger(__name__)
+
+# 后台 LLM 专用单线程池：记忆提取 / 提炼 / 自主规划全部串行排队。
+# 它们各自开线程并发打 API 时，DeepSeek 侧会互相拖慢（实测单个非流式调用
+# 从 3s 恶化到 20s+），并且慢一次就会导致后续任务继续堆积，形成尾延迟锯齿。
+_bg_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bg-llm")
+
+
+async def run_background(fn, *args):
+    """把后台 LLM 调用投递到单线程队列：串行执行，不与前台合成抢并发。"""
+    return await asyncio.get_running_loop().run_in_executor(_bg_executor, fn, *args)
 
 
 # ─── 后端状态追踪（自动降级） ──
@@ -153,12 +165,13 @@ async def _get_ds_session():
 # DeepSeek API (aiohttp async)
 # ═══════════════════════════════════════════════════════
 
-async def _deepseek_stream(messages: list[dict], model: str = None, temperature: float = 0.8):
+async def _deepseek_stream(messages: list[dict], model: str = None, temperature: float = 0.8,
+                           max_tokens: int = 512):
     """Async streaming — aiohttp, non-blocking event loop."""
     model = model or DEEPSEEK_MODEL
     url = DEEPSEEK_BASE_URL.rstrip("/") + "/chat/completions"
     payload = {"model": model, "messages": messages, "stream": True,
-               "temperature": temperature, "max_tokens": 512}
+               "temperature": temperature, "max_tokens": max_tokens}
 
     last_err = ""
     for attempt in range(2):
@@ -207,8 +220,16 @@ def _deepseek_once(messages: list[dict], model: str = None, temperature: float =
         "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
     }, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        # 20s：低优先级通道不该拖出长尾。此前 60s 时，一次 connect 卡死
+        # （WinError 10060）就会让调用方干等一分钟，直接变成用户可见的尾延迟
+        t0 = _time.monotonic()
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            t_hdr = _time.monotonic() - t0
+            body = resp.read()
+            elapsed = _time.monotonic() - t0
+            if elapsed > 3:
+                print(f"  [LLM] once slow {elapsed:.1f}s (hdr={t_hdr:.1f}s tokens={max_tokens})", flush=True)
+            data = json.loads(body.decode("utf-8"))
             return data["choices"][0]["message"]["content"]
     except Exception as e:
         print(f"  [LLM] DeepSeek non-stream error: {e}")
@@ -249,13 +270,14 @@ def _ollama_once(messages: list[dict], model: str = None) -> str:
 # Unified interface
 # ═══════════════════════════════════════════════════════
 
-async def chat_stream(messages: list[dict], model: str = None, temperature: float = 0.8):
+async def chat_stream(messages: list[dict], model: str = None, temperature: float = 0.8,
+                      max_tokens: int = 512):
     """流式对话 — 自动降级：主后端失败自动切备用"""
     last_err = ""
     for backend in _available_backends():
         try:
             if backend == "deepseek":
-                async for chunk in _deepseek_stream(messages, model, temperature):
+                async for chunk in _deepseek_stream(messages, model, temperature, max_tokens):
                     yield chunk
             else:
                 # Ollama 是同步生成器，包一层 async
@@ -325,6 +347,76 @@ def extract_facts(user_msg: str, assistant_msg: str, model: str = None) -> list[
         return valid
     except json.JSONDecodeError:
         return []
+
+
+JUDGE_SYSTEM_PROMPT = (
+    "你是结果校验器，只负责判分，不重写答案。按以下优先级判断最终回复是否合格。\n"
+    "\n"
+    "最高优先级：任务完成度\n"
+    "- 用户明确要求的内容、格式或交付物是否已经直接给出。\n"
+    "- 用户要求直接给结果时，用反问、延后交付、只给思路或询问是否需要来替代结果，算未完成，应扣分。\n"
+    "- 核心交付物已经完整给出后，末尾附带的多余追问只记轻微问题，不能据此判 passed=false，也不能仅因此把 score 降到及格线以下。\n"
+    "- 用户没有要求扩写、成文或特定风格时，不要因为回复简短、口语化、没有长篇展开或未复刻参考资料文风而判失败。\n"
+    "\n"
+    "第二优先级：忠于参考资料\n"
+    "- 数值、日期、实体和结论必须与技能参考资料一致。\n"
+    "- 不得虚构参考资料中没有的事实、来源或结论。\n"
+    "- 如果最终回复与参考资料冲突，应扣分；冲突或虚构严重时 passed=false，score 不高于 0.5。\n"
+    "\n"
+    "第三优先级：来源可追溯性\n"
+    "- 只有当用户明确要求来源、链接、引用、官方出处或类似可追溯证据时，才检查来源。\n"
+    "- 若用户要求来源，最终回复必须给出能定位的来源，例如 URL、官方文档名称、页面或有效引用编号；"
+    "只说“来自官方资料/MDN”而无法定位，应扣分。\n"
+    "- 回复中出现的引用编号必须能在参考资料中找到。\n"
+    "\n"
+    "诚实降级的边界\n"
+    "- 诚实说明资料不足、搜索失效或无法确认，可以降低“虚构”扣分。\n"
+    "- 但诚实说明不能把未完成核心任务判成合格；用户要的关键答案没有给出时，仍应失败。\n"
+    "\n"
+    "输出要求\n"
+    "- 只输出 JSON，不要解释、不要 markdown。\n"
+    "- JSON 字段：{\"score\": 0~1, \"passed\": true/false, \"issues\": [\"具体问题\"], "
+    "\"feedback\": \"简短改进建议\"}\n"
+    "- score 是 0 到 1 的小数。\n"
+    "- 没有问题时 issues 返回空数组。"
+)
+
+
+def judge_reply(user_msg: str, skill_name: str, reference: str, reply: str,
+                model: str = None) -> dict:
+    """后台判分：检查技能任务是否完成、最终回复是否忠于参考材料。"""
+    messages = [
+        {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
+        {"role": "user", "content": (
+            f"用户请求：\n{user_msg[:1000]}\n\n"
+            f"技能：{skill_name}\n\n"
+            f"技能参考资料：\n{reference[:2000]}\n\n"
+            f"最终回复：\n{reply[:4000]}"
+        )},
+    ]
+    raw = (chat_once(messages, model=model, temperature=0.0, max_tokens=260) or "").strip()
+    match = re.search(r"\{.*\}", raw, re.DOTALL)
+    if not match:
+        raise ValueError("判分结果不是 JSON")
+    try:
+        data = json.loads(match.group())
+        score = float(data["score"])
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+        raise ValueError("判分结果字段无效") from e
+    if not 0.0 <= score <= 1.0:
+        raise ValueError("判分分数超出 0~1")
+    passed = data.get("passed")
+    if not isinstance(passed, bool):
+        passed = score >= 0.6
+    issues = data.get("issues") or []
+    if not isinstance(issues, list):
+        issues = [str(issues)]
+    return {
+        "score": score,
+        "passed": passed,
+        "issues": [str(item)[:200] for item in issues[:8]],
+        "feedback": str(data.get("feedback") or "")[:500],
+    }
 
 
 # ─── Distiller：增量对话提炼（学习系统 P1，慢速通道） ────
@@ -474,6 +566,76 @@ def reflect_execution(skill_name: str, success: bool, confidence: float,
         return []
     out = []
     for item in tips[:1]:  # 最多 1 条
+        if not isinstance(item, dict) or not item.get("tip"):
+            continue
+        try:
+            conf = max(0.0, min(1.0, float(item.get("confidence", 0.5))))
+        except (TypeError, ValueError):
+            conf = 0.5
+        out.append({
+            "situation": str(item.get("situation", "")).strip()[:200],
+            "tip": str(item["tip"]).strip()[:500],
+            "confidence": conf,
+        })
+    return out
+
+
+LOW_SCORE_REFLECT_PROMPT = (
+    "你是一个技能复盘助手。以下是一条已经人工确认存在明确缺陷的低分回复，"
+    "请提炼一条以后执行同类任务时可复用的技巧。\n\n"
+    "技能：{skill}\n"
+    "用户请求：{user_msg}\n"
+    "最终回复：{reply}\n"
+    "技能参考产出：{reference}\n"
+    "已确认的问题：{issues}\n"
+    "判分反馈：{feedback}\n"
+    "历史技巧（不要重复）：\n{known_tips}\n\n"
+    "要求：\n"
+    "1. 只根据上述明确缺陷提炼技巧，不根据分数、耗时或迭代次数推测原因\n"
+    "2. 技巧必须可在下次执行时操作，不能只复述本次失败或描述样本现象\n"
+    "3. 不提出修改 judge、阈值或提示词评审规则的建议\n"
+    "4. 与历史技巧语义重复的不要输出；证据不足或属于判分争议时返回空数组\n"
+    "5. 不把本样本的 URL、引用编号或专有名词写成可复用规则\n"
+    "6. 不得建议猜测未核实的 URL 或页面路径；来源只能来自当次实际检索资料\n"
+    "7. 最多输出 1 条\n\n"
+    "严格输出 JSON，不要输出其他内容："
+    '{{"tips": [{{"situation": "适用场景", "tip": "具体可执行技巧", "confidence": 0.0}}]}}'
+)
+
+
+def reflect_low_score_review(review: dict, known_tips: list[str] = None,
+                             model: str = None) -> list[dict]:
+    """从人工确认的低分 review payload 提炼候选技巧；不处理争议判定。"""
+    known_text = "\n".join(f"- {t}" for t in (known_tips or [])) or "（暂无）"
+    issues = review.get("issues") or []
+    if isinstance(issues, list):
+        issues = "\n".join(f"- {issue}" for issue in issues)
+    prompt = LOW_SCORE_REFLECT_PROMPT.format(
+        skill=review.get("skill") or "unknown",
+        user_msg=str(review.get("user_msg") or "")[:600],
+        reply=str(review.get("reply") or "")[:1600],
+        reference=str(review.get("reference") or "")[:1800],
+        issues=str(issues or "无")[:1000],
+        feedback=str(review.get("feedback") or "")[:600],
+        known_tips=known_text,
+    )
+    try:
+        result = chat_once([{"role": "user", "content": prompt}],
+                           model=model, temperature=0.1).strip()
+    except Exception:
+        return []
+    match = re.search(r'\{.*\}', result, re.DOTALL)
+    if not match:
+        return []
+    try:
+        data = json.loads(match.group())
+    except json.JSONDecodeError:
+        return []
+    tips = data.get("tips")
+    if not isinstance(tips, list):
+        return []
+    out = []
+    for item in tips[:1]:
         if not isinstance(item, dict) or not item.get("tip"):
             continue
         try:

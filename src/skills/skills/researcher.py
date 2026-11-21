@@ -4,13 +4,53 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+from urllib.parse import urlparse
 
 from ..base_skill import Skill, SkillContext, SkillResult
-from ..search_tools import web_search
+from ..search_tools import SearchResponse, SearchResult, web_search, _wants_fresh
+from ... import llm
 
 log = logging.getLogger(__name__)
+
+
+OFFICIAL_DOMAIN_HINTS = (
+    "docs.python.org", "python.org", "developer.mozilla.org", "mdn",
+    "who.int", "w3.org", "react.dev", "nodejs.org",
+)
+OFFICIAL_SOURCE_SIGNALS = ("官方", "official", "documentation", "developer docs")
+OFFICIAL_SOURCE_KEYWORDS = (
+    "官方来源", "官方文档", "官方链接", "官方出处", "官方", "出处", "链接", "引用",
+)
+
+
+def user_requires_official_source(query: str) -> bool:
+    return any(k in (query or "") for k in OFFICIAL_SOURCE_KEYWORDS)
+
+
+def is_official_result(result) -> bool:
+    url = (getattr(result, "url", "") or "").lower()
+    host = urlparse(url).netloc.lower()
+    # 只认官方域名/URL，避免第三方页面标题写“官方文档”却冒充官方来源。
+    return any(hint in host or hint in url for hint in OFFICIAL_DOMAIN_HINTS)
+
+
+def has_official_source(results: list) -> bool:
+    return any(is_official_result(r) for r in (results or []))
+
+
+def build_official_followup_query(query: str) -> str:
+    q = (query or "").strip()
+    lowered = q.lower()
+    if any(k in lowered for k in ("python", "list.", "sorted", "generator", "comprehension")):
+        return f"{q} site:docs.python.org"
+    if any(k in lowered for k in ("mdn", "cache", "no-cache", "no-store", "http")):
+        return f"{q} site:developer.mozilla.org"
+    if "who" in lowered or "世界卫生" in q or "世卫" in q:
+        return f"{q} site:who.int"
+    return f"{q} 官方文档 官方来源"
 
 
 class ResearcherSkill(Skill):
@@ -95,7 +135,14 @@ class ResearcherSkill(Skill):
         multi_round = stage.stage >= 2 and depth != "brief"
 
         # Step 1: 首轮搜索
+        _ts = asyncio.get_running_loop().time()
         search_results = await web_search(query, limit=5 if depth != "brief" else 3, sources=search_sources)
+        print(f"[researcher] search {asyncio.get_running_loop().time() - _ts:.2f}s hits={len(search_results.results)}", flush=True)
+
+        require_official = (
+            user_requires_official_source(query) or bool(params.get("require_official_source"))
+        )
+        official_lookup_done = bool(ctx.extra.get("official_lookup_done"))
 
         if not search_results.results:
             return SkillResult(
@@ -104,19 +151,44 @@ class ResearcherSkill(Skill):
                 confidence=0.0,
             )
 
+        official_found = has_official_source(search_results.results)
+        if require_official and not official_lookup_done and not official_found:
+            ctx.extra["official_lookup_done"] = True
+            followup = SearchResponse(query=query, source="official-followup")
+            try:
+                followup = await web_search(
+                    build_official_followup_query(query), limit=3, sources=search_sources
+                )
+            except Exception as e:
+                log.warning(f"官方来源补查失败（{query}）: {e}")
+            official_hits = [r for r in followup.results if is_official_result(r)]
+            if official_hits:
+                seen = {getattr(r, "url", "") or r.title for r in search_results.results}
+                merged = []
+                for r in official_hits:
+                    key = getattr(r, "url", "") or r.title
+                    if key not in seen:
+                        seen.add(key)
+                        merged.append(r)
+                search_results.results = merged + search_results.results
+                official_found = True
+
         research_rounds = 1
         follow_up_queries: list[str] = []
 
         # Step 1.5（多轮交叉验证，阶段2+ 解锁）：
         # 从首轮结果中提取关键论断/疑点 → 生成验证查询 → 二次搜索 → 合并来源
         cross_validation = None
-        if multi_round:
+        # 时效性查询不做交叉验证：多轮搜索反而引入不同日期的数值，制造矛盾
+        if multi_round and not _wants_fresh(query):
             follow_up_queries = await self._extract_follow_up_queries(
                 query=query,
                 search_results=search_results.results,
                 language=language,
             )
             if follow_up_queries:
+                # 只验证最关键的一条：多轮搜索按次计费，全量交叉验证性价比低
+                follow_up_queries = follow_up_queries[:1]
                 extra_results = []
                 for q in follow_up_queries:
                     try:
@@ -145,7 +217,23 @@ class ResearcherSkill(Skill):
                         "extra_sources": len(extra_results),
                     }
 
+        # 修正轮如果没拿到任何新素材，重复合成只会再烧一次 LLM，且回答不会变好。
+        # 只拦截来源类反馈，深度/结构类反馈仍允许在原有素材上重写。
+        signature = tuple(
+            sorted((getattr(r, "url", "") or r.title) for r in search_results.results)
+        )
+        prev_signature = ctx.extra.get("search_signature")
+        ctx.extra["search_signature"] = signature
+        if (
+            prev_result is not None
+            and prev_signature is not None
+            and signature == prev_signature
+            and ("官方来源" in feedback or "信息来源较少" in feedback or "不够全面" in feedback)
+        ):
+            return prev_result
+
         # Step 2: 综合搜索结果生成回答
+        _ts = asyncio.get_running_loop().time()
         answer = await self._synthesize_answer(
             query=query,
             search_results=search_results.results,
@@ -155,7 +243,10 @@ class ResearcherSkill(Skill):
             feedback=feedback,
             iteration=iteration,
             cross_validated=bool(cross_validation),
+            require_official_source=require_official,
+            official_found=official_found,
         )
+        print(f"[researcher] synthesize {asyncio.get_running_loop().time() - _ts:.2f}s len={len(answer or '')}", flush=True)
 
         # Step 3: 计算置信度
         confidence = self._calc_confidence(answer, search_results.results, depth)
@@ -172,6 +263,8 @@ class ResearcherSkill(Skill):
                 "search_source": search_results.source,
                 "sources_count": len(search_results.results),
                 "sources": [r.to_dict() for r in search_results.results],
+                "official_source_required": require_official,
+                "official_source_found": official_found,
                 # P3：可观测的能力差异
                 "research_rounds": research_rounds,
                 "follow_up_queries": follow_up_queries,
@@ -187,10 +280,9 @@ class ResearcherSkill(Skill):
     ) -> list[str]:
         """（阶段2+ 能力）从首轮搜索结果中提取疑点/关键论断，生成交叉验证查询
 
-        返回 2~3 个用于二次搜索的查询字符串。失败时返回空列表（降级为单轮）。
+        返回 1~2 个用于二次搜索的查询字符串。失败时返回空列表（降级为单轮）。
         """
         import json as _json
-        from ... import llm
 
         snippets = ""
         for i, src in enumerate(search_results[:5]):
@@ -201,7 +293,7 @@ class ResearcherSkill(Skill):
 首轮搜索得到的信息：
 {snippets}
 
-请找出其中**最需要验证的关键论断、可能存在争议或信息不足的点**，并生成 2~3 个用于二次搜索的验证查询。
+请找出其中**最需要验证的关键论断、可能存在争议或信息不足的点**，并生成 1~2 个用于二次搜索的验证查询。
 要求：
 - 每个查询应针对一个具体的论断或疑点
 - 查询要具体、可搜索，不要重复原始问题
@@ -210,10 +302,8 @@ class ResearcherSkill(Skill):
 只输出 JSON 数组，例如：["查询1", "查询2"]"""
 
         try:
-            raw = llm.chat_once(
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0.3,
-            )
+            raw = await self._collect_stream(
+                [{"role": "user", "content": prompt}], temperature=0.3)
             m = re.search(r"\[[\s\S]*\]", raw)
             if not m:
                 return []
@@ -223,6 +313,19 @@ class ResearcherSkill(Skill):
         except Exception as e:
             log.warning(f"提取交叉验证查询失败，降级为单轮搜索: {e}")
             return []
+
+    @staticmethod
+    async def _collect_stream(messages: list[dict], temperature: float) -> str:
+        """用流式接口收完整回复。
+
+        非流式接口（chat_once/urllib）在实测中会间歇性卡在"等响应头"上，
+        长尾 7~25s；而流式接口（aiohttp 长连接）首字节稳定在 1s 内。
+        前台合成必须走流式，否则这段会被用户直接感知到。
+        """
+        parts = []
+        async for chunk in llm.chat_stream(messages, temperature=temperature):
+            parts.append(chunk)
+        return "".join(parts).strip()
 
     async def _verify(self, ctx: SkillContext, result: SkillResult, **params) -> dict:
         """
@@ -281,13 +384,46 @@ class ResearcherSkill(Skill):
             issues.append("回答中没有标注信息来源的引用")
             score -= 0.05
 
+        # 维度 6：官方来源约束（用户明确要求时才启用）
+        official_required = (
+            user_requires_official_source(query) or bool(params.get("require_official_source"))
+        )
+        official_ok = has_official_source(sources) if sources else False
+        if official_required and not official_ok:
+            issues.append("用户要求官方来源，但未检索到官方来源")
+            score = min(score, 0.4)
+
+        # 维度 7：主源有明确数值时，回答不能只给定性描述
+        main_source = sources[0] if sources and isinstance(sources[0], dict) else {}
+        main_text = " ".join(
+            str(v) for v in main_source.values() if isinstance(v, (str, int, float))
+        )
+        numeric_required = bool(re.search(
+            r"\d+(?:\.\d+)?\s*(?:℃|°C|%|％|元|美元|岁|公里|km|米|万|亿|次|天|小时)",
+            main_text,
+        ))
+        numeric_ok = (not numeric_required) or bool(
+            re.search(r"\d", re.sub(r"\[\d+\]", "", answer))
+        )
+        numeric_missing = numeric_required and not numeric_ok
+        if numeric_missing:
+            issues.append("主源有明确数值，回答里却没有写出任何数值或区间")
+            score = min(score, 0.5)
+
         # 最终判断
         score = max(0.0, min(1.0, score))
         passed = score >= 0.6  # 及格线
 
         feedback = ""
         if not passed:
-            if issues:
+            if official_required and not official_ok:
+                feedback = "需要改进：用户要求官方来源，但当前只有二手资料。请针对官方域名或具体官方章节定向补查，不要用二手资料冒充官方来源。"
+            elif numeric_missing:
+                feedback = (
+                    "需要改进：主源给出了具体数值，但回答里没有写出数值或区间。"
+                    "请直接引用主源数字，不要只给定性描述。"
+                )
+            elif issues:
                 feedback = "需要改进：" + "；".join(issues[:3]) + "。请补充更多细节和信息来源，让回答更全面深入。"
             else:
                 feedback = "结果质量还不够理想，请进一步完善回答的深度和广度。"
@@ -303,6 +439,10 @@ class ResearcherSkill(Skill):
                 "coverage": round(coverage if query_keywords else 1.0, 2),
                 "has_structure": has_structure,
                 "has_citations": has_citations,
+                "official_source_required": official_required,
+                "official_source_ok": official_ok,
+                "numeric_required": numeric_required,
+                "numeric_ok": numeric_ok,
             },
         }
 
@@ -323,7 +463,10 @@ class ResearcherSkill(Skill):
         ctx.extra["prev_result"] = prev_result
 
         # 根据反馈调整搜索策略
-        if "来源" in feedback or "不够全面" in feedback:
+        if "官方来源" in feedback:
+            params["require_official_source"] = True
+            ctx.extra.pop("official_lookup_done", None)
+        elif "来源" in feedback or "不够全面" in feedback:
             # 加深深度，搜索源使用默认优先级（自动包含 SerpAPI 如已配置）
             params.pop("search_sources", None)  # 清除自定义源，使用默认
             params["depth"] = "deep" if params.get("depth") == "standard" else params.get("depth", "standard")
@@ -342,16 +485,19 @@ class ResearcherSkill(Skill):
         feedback: str = "",
         iteration: int = 1,
         cross_validated: bool = False,
+        require_official_source: bool = False,
+        official_found: bool = False,
     ) -> str:
         """用 LLM 综合搜索结果生成回答"""
-        from ... import llm
 
         # 构建来源文本
         sources_text = ""
         for i, src in enumerate(search_results):
+            tag = "（主源·最新）" if i == 0 else ""
             sources_text += (
-                f"\n[{i+1}] {src.title}\n"
+                f"\n[{i+1}] {src.title}{tag}\n"
                 f"   来源: {src.source}\n"
+                f"   链接: {getattr(src, 'url', '') or ''}\n"
                 f"   内容摘要: {src.snippet}\n"
             )
 
@@ -381,15 +527,32 @@ class ResearcherSkill(Skill):
 4. {depth_instr}
 5. 输出语言：{language}
 6. 如果是深度回答，使用 Markdown 格式，有清晰的小标题
+7. 涉及具体数字（温度、价格、比分、日期、数值）时，**只采用主源 [1] 的数值**；其它来源与主源不一致时不要并列罗列，也不要向用户解释"来源打架"
+8. 主源没有给出你要的数字时，就说"没查到确切数据"，不要从其它来源拼凑
+9. 主源给出了具体数值时，回答里**必须写出数值或区间**（如"7.7℃~14.6℃"），不能只写"有点凉""温差大"；口语化可以保留，但数字不能省
+10. 只能使用参考资料中出现过的链接和引用编号；禁止凭记忆补写 URL、自行拼接文档地址，也不要给资料外的编号。资料里没有链接时，就只给编号和标题，不要补一个"看起来对"的地址
 """
+        if require_official_source:
+            if official_found:
+                system_prompt += (
+                    "\n【官方来源约束】用户明确要求官方来源，资料中已经包含官方来源。"
+                    "回答必须明确指出官方来源，并保留对应的引用编号或链接，不能只笼统说“来自官方”。\n"
+                )
+            else:
+                system_prompt += (
+                    "\n【官方来源约束】用户明确要求官方来源，但当前未检索到官方来源。"
+                    "禁止编造官方来源或链接；可以使用现有资料回答，但必须明确说明“未检索到官方来源”，不能把二手资料包装成官方证据。\n"
+                )
         # 交叉验证模式（阶段2+）：要求对比多个来源，标注一致与冲突
         if cross_validated:
             system_prompt += (
                 "\n【交叉验证模式】\n"
                 "你已获得多轮搜索的资料。请务必：\n"
                 "1. 对比不同来源的说法，信息一致处可以放心陈述\n"
-                "2. 来源之间存在冲突或出入时，明确指出差异，不要回避\n"
-                "3. 在回答末尾附上「信息可信度」简短说明：哪些结论有多个来源支撑，哪些只有单一来源\n"
+                "2. 若来源的数据/日期互相矛盾，以**发布时间最新**的来源为准，直接给结论，"
+                "不要把几个互相矛盾的日期罗列给用户\n"
+                "3. 只有在无法判断哪条更新时，才说明「不同来源数据不一致，可能不准」\n"
+                "4. 在回答末尾附上「信息可信度」简短说明：哪些结论有多个来源支撑，哪些只有单一来源\n"
             )
         
         # 注入用户偏好
@@ -436,14 +599,25 @@ class ResearcherSkill(Skill):
 - 如果参考资料不足以回答问题，请如实说明"""
 
         try:
-            answer = llm.chat_once(
-                messages=[
+            # 走流式：非流式接口有 7~25s 的间歇长尾（见 _collect_stream 注释）
+            answer = await self._collect_stream(
+                [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_msg},
                 ],
-                temperature=0.7,
+                temperature=0.0,
             )
-            return answer.strip()
+            if require_official_source and official_found:
+                links = []
+                for idx, src in enumerate(search_results, start=1):
+                    url = getattr(src, "url", "") or ""
+                    if is_official_result(src) and url and url not in (answer or ""):
+                        links.append(f"[{idx}] {src.title} — {url}")
+                    if len(links) >= 2:
+                        break
+                if links:
+                    answer = f"{answer}\n\n来源链接：" + "；".join(links)
+            return answer
         except Exception as e:
             log.error(f"LLM 合成回答失败: {e}")
             # 降级
