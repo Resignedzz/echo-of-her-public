@@ -210,6 +210,8 @@ def main():
     parser.add_argument("--database", type=Path, default=DB_PATH)
     parser.add_argument("--batch", default="p2-live-p23-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
     parser.add_argument("--repeats", type=int, default=2)
+    parser.add_argument("--case", action="append", choices=[case["case_id"] for case in CASES],
+                        help="只运行指定案例，可重复；缺省运行全部")
     parser.add_argument("--request-timeout", type=float, default=180)
     parser.add_argument("--check-timeout", type=float, default=150)
     parser.add_argument("--out", type=Path)
@@ -217,11 +219,12 @@ def main():
     args = parser.parse_args()
     if args.repeats < 1:
         raise ValueError("--repeats 必须 >= 1")
+    cases = [case for case in CASES if not args.case or case["case_id"] in args.case]
     if args.dry_run:
         print(json.dumps({
             "batch": args.batch,
-            "turns": len(CASES) * args.repeats * 2,
-            "cases": CASES,
+            "turns": len(cases) * args.repeats * 2,
+            "cases": cases,
             "control_url": args.control_url,
             "treatment_url": args.treatment_url,
         }, ensure_ascii=False, indent=2))
@@ -229,7 +232,7 @@ def main():
 
     turns = []
     for repeat in range(1, args.repeats + 1):
-        for index, case in enumerate(CASES):
+        for index, case in enumerate(cases):
             arms = ("control", "treatment") if (repeat + index) % 2 else ("treatment", "control")
             for arm in arms:
                 result = run_turn(args, case, arm, repeat)
@@ -241,7 +244,7 @@ def main():
         "repeats": args.repeats,
         "control_url": args.control_url,
         "treatment_url": args.treatment_url,
-        "cases": CASES,
+        "cases": cases,
         "turns": turns,
         "summary": summarize(turns),
         "caution": "小流量配对结果只用于发现方向，不作为统计显著性或自动晋升依据。",

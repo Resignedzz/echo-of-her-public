@@ -1,5 +1,5 @@
 """M2 因果审计的干预选择测试。"""
-from src.tools.causal_audit import PREF_MARK, pick_intervention
+from src.tools.causal_audit import MEMORY_MARK, PREF_MARK, pick_intervention
 
 
 def test_reference_block_is_replaced():
@@ -36,3 +36,21 @@ def test_preference_block_is_removed_when_alone():
 
 def test_returns_none_without_injectable_context():
     assert pick_intervention("只有基础人设") is None
+
+
+def test_target_memory_removes_only_memory_when_reference_exists():
+    system = "人设\n\n你记得：用户叫林舟；喜欢徒步。\n\n【关于你们的关系】\n- 保持礼貌\n\n### 参考资料\n[1] 内容"
+
+    new_system, strategy = pick_intervention(system, target="memory")
+
+    assert strategy == "memory"
+    assert MEMORY_MARK not in new_system
+    assert "林舟" not in new_system
+    assert "【关于你们的关系】" in new_system
+    assert "### 参考资料" in new_system
+
+
+def test_target_memory_does_not_fall_back_to_other_components():
+    system = "人设\n\n【关于你们的关系】\n- 保持礼貌"
+
+    assert pick_intervention(system, target="memory") is None

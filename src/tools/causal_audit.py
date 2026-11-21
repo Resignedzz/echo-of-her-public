@@ -28,6 +28,14 @@ from src import db, llm
 REF_MARK = "### 参考资料"
 PREF_MARK = "根据用户偏好调整你的回答风格"
 REL_MARK = "【关于你们的关系】"
+MEMORY_MARK = "你记得："
+TARGET_MARKS = {
+    "reference": REF_MARK,
+    "relationship": REL_MARK,
+    "preference": PREF_MARK,
+    "memory": MEMORY_MARK,
+}
+CONCLUSION_STRATEGIES = {"reference", "memory"}
 STYLE_EXCESS_GATE = 0.10
 
 
@@ -41,11 +49,17 @@ def _cut_section(system: str, mark: str) -> str:
     return (system[:start] + tail[end + 2:]).rstrip() + "\n"
 
 
-def pick_intervention(system: str, prefer: str | None = None):
-    """按优先级选一处干预，返回（新 system, 策略名）；无可用成分返回 None。
+def pick_intervention(system: str, prefer: str | None = None, target: str | None = None):
+    """按指定成分或默认优先级选一处干预；目标不存在时不回退到其它成分。"""
+    if target:
+        mark = TARGET_MARKS[target]
+        if mark not in system:
+            return None
+        if target == "reference":
+            head = system[: system.index(REF_MARK)]
+            return head.rstrip() + "\n\n（本轮没有参考资料）\n", target
+        return _cut_section(system, mark), target
 
-    prefer 用于在关系段与偏好段之间轮换取证，避免永远只测同一个成分。
-    """
     if REF_MARK in system:
         # 参考资料总是 system 的最后一段，整段替换成一句空提示
         head = system[: system.index(REF_MARK)]
@@ -61,15 +75,15 @@ def pick_intervention(system: str, prefer: str | None = None):
     return None
 
 
-def _strategy_of(turn: dict, prefer: str | None = None) -> str | None:
+def _strategy_of(turn: dict, prefer: str | None = None, target: str | None = None) -> str | None:
     messages = json.loads(turn["snapshot"])
     system = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
-    choice = pick_intervention(system, prefer=prefer)
+    choice = pick_intervention(system, prefer=prefer, target=target)
     return choice[1] if choice else None
 
 
-def load_candidates(include_replay: bool = False):
-    """取每个会话最近一条可干预的 trace，按干预类型分组。"""
+def load_candidates(include_replay: bool = False, target: str | None = None):
+    """取每个会话最近一条可干预的 trace；target 用于 M2b 单成分验收。"""
     conn = db.get_db()
     try:
         rows = conn.execute(
@@ -80,7 +94,7 @@ def load_candidates(include_replay: bool = False):
     finally:
         conn.close()
 
-    buckets = {"reference": [], "relationship": [], "preference": []}
+    buckets = {target: []} if target else {"reference": [], "relationship": [], "preference": []}
     seen_sid = set()
     chat_index = 0
     for row in rows:
@@ -89,15 +103,18 @@ def load_candidates(include_replay: bool = False):
             continue
         if not include_replay and str(sid).startswith("replay-"):
             continue
-        turn = {"turn_id": row["turn_id"], "sid": sid, "snapshot": row["snapshot"]}
+        turn = {
+            "turn_id": row["turn_id"], "sid": sid,
+            "snapshot": row["snapshot"], "target": target,
+        }
         messages = json.loads(turn["snapshot"])
         system = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
         prefer = None
-        if REF_MARK not in system:
+        if not target and REF_MARK not in system:
             prefer = "preference" if chat_index % 2 else "relationship"
             chat_index += 1
         turn["prefer"] = prefer
-        strategy = _strategy_of(turn, prefer=prefer)
+        strategy = _strategy_of(turn, prefer=prefer, target=target)
         if not strategy:
             continue
         seen_sid.add(sid)
@@ -166,7 +183,10 @@ def _run_turn(turn: dict, controls: int, max_tokens: int) -> dict | None:
     if not original:
         return None
 
-    choice = pick_intervention(messages[system_index].get("content") or "", prefer=turn.get("prefer"))
+    choice = pick_intervention(
+        messages[system_index].get("content") or "",
+        prefer=turn.get("prefer"), target=turn.get("target"),
+    )
     if choice is None:
         return None
     new_system, strategy = choice
@@ -189,7 +209,7 @@ def _run_turn(turn: dict, controls: int, max_tokens: int) -> dict | None:
     mut_same = _same_conclusion(original, new_reply) if new_reply else True
     ctrl_same = [_same_conclusion(original, r) for r in control_replies if r]
 
-    if strategy == "reference":
+    if strategy in CONCLUSION_STRATEGIES:
         causal = bool(ctrl_same) and all(ctrl_same) and not mut_same
         signal = "conclusion"
     else:
@@ -212,28 +232,32 @@ def _run_turn(turn: dict, controls: int, max_tokens: int) -> dict | None:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="M2 因果验收：批量干预重放")
+    ap = argparse.ArgumentParser(description="M2/M2b 因果验收：批量干预重放")
     ap.add_argument("--limit", type=int, default=50)
     ap.add_argument("--controls", type=int, default=2)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--max-tokens", type=int, default=600)
+    ap.add_argument("--strategy", choices=sorted(TARGET_MARKS), help="只干预指定成分，用于 M2b")
     ap.add_argument("--out", default="")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--include-replay", action="store_true",
                     help="允许把 replay-* 样本计入（默认只用常规会话）")
     args = ap.parse_args()
 
-    buckets = load_candidates(include_replay=args.include_replay)
-    turns = select_balanced(buckets, args.limit)
-    print(
-        f"候选：参考资料 {len(buckets['reference'])} / 关系 {len(buckets['relationship'])} "
-        f"/ 偏好 {len(buckets['preference'])}；取样 {len(turns)} 条",
-        flush=True,
-    )
+    buckets = load_candidates(include_replay=args.include_replay, target=args.strategy)
+    turns = buckets[args.strategy][:args.limit] if args.strategy else select_balanced(buckets, args.limit)
+    if args.strategy:
+        print(f"候选：{args.strategy} {len(buckets[args.strategy])}；取样 {len(turns)} 条", flush=True)
+    else:
+        print(
+            f"候选：参考资料 {len(buckets['reference'])} / 关系 {len(buckets['relationship'])} "
+            f"/ 偏好 {len(buckets['preference'])}；取样 {len(turns)} 条",
+            flush=True,
+        )
 
     if args.dry_run:
         for turn in turns:
-            print(turn["turn_id"], turn["sid"], _strategy_of(turn))
+            print(turn["turn_id"], turn["sid"], _strategy_of(turn, target=args.strategy))
         return
 
     results = []
@@ -258,7 +282,10 @@ def main():
 
     total = len(results)
     causal = sum(1 for r in results if r["causal"])
-    stable = sum(1 for r in results if r["controls_stable"] or r["strategy"] != "reference")
+    stable = sum(
+        1 for r in results
+        if r["controls_stable"] or r["strategy"] not in CONCLUSION_STRATEGIES
+    )
     by_strategy = {}
     for item in results:
         stat = by_strategy.setdefault(item["strategy"], {"n": 0, "causal": 0})
@@ -267,6 +294,7 @@ def main():
 
     summary = {
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "strategy_filter": args.strategy,
         "evaluated": total,
         "causal": causal,
         "decorative": total - causal,
@@ -274,18 +302,20 @@ def main():
         "controls_stable": stable,
         "by_strategy": by_strategy,
         "results": results,
+        "caution": "小样本只说明本轮受控重放，不代表自然用户分布或其它学习成分。",
     }
 
-    print("\n=== M2 因果验收 ===")
+    print("\n=== M2b 因果验收 ===" if args.strategy else "\n=== M2 因果验收 ===")
     print(json.dumps(
         {k: v for k, v in summary.items() if k != "results"}, ensure_ascii=False, indent=2
     ))
     if total and causal == 0:
-        print("判定：全部干预都未改变输出 → 上下文注入只是装饰，M2 未通过")
+        print("判定：全部干预都未改变输出 → 该成分在本轮样本中未显示因果效应")
     elif total:
-        print("判定：存在因果效应 → M2 门禁通过（学习型注入仍待有数据后复验）")
+        print("判定：存在因果效应；小样本不外推到其它成分或自然流量")
 
-    out = args.out or os.path.join(ROOT, "reports", f"m2_causal_{time.strftime('%Y%m%d_%H%M%S')}.json")
+    prefix = f"m2b_{args.strategy}_" if args.strategy else "m2_causal_"
+    out = args.out or os.path.join(ROOT, "reports", f"{prefix}{time.strftime('%Y%m%d_%H%M%S')}.json")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(summary, fh, ensure_ascii=False, indent=2)
