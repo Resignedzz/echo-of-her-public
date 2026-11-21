@@ -1,0 +1,24 @@
+{
+  "generated_at": "2026-11-21 20:19:16",
+  "window_days": 1,
+  "baseline_by_skill": {
+    "coder": {
+      "turns": 3,
+      "pass_rate": 1.0,
+      "avg_score": 1.0
+    },
+    "researcher": {
+      "turns": 22,
+      "pass_rate": 0.636,
+      "avg_score": 0.757
+    },
+    "writer": {
+      "turns": 16,
+      "pass_rate": 0.75,
+      "avg_score": 0.797
+    }
+  },
+  "tips": [],
+  "zero_injection": [],
+  "zero_pass": []
+}

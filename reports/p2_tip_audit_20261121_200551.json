@@ -1,0 +1,130 @@
+{
+  "generated_at": "2026-11-21 20:05:51",
+  "window_days": 1,
+  "baseline_by_skill": {
+    "coder": {
+      "turns": 4,
+      "pass_rate": 1.0,
+      "avg_score": 1.0
+    },
+    "researcher": {
+      "turns": 20,
+      "pass_rate": 0.45,
+      "avg_score": 0.667
+    },
+    "writer": {
+      "turns": 16,
+      "pass_rate": 0.688,
+      "avg_score": 0.759
+    }
+  },
+  "tips": [
+    {
+      "id": 8,
+      "skill": "researcher",
+      "status": "active",
+      "confidence": 0.85,
+      "evidence_count": 1,
+      "tip": "把迭代次数本身当作质量信号：置信度高但修正轮次多，说明首轮产出存在系统性盲区而非偶发错误；此时不要继续逐轮微调，而应回看两轮修正是否指向同一类问题（如同一来源反",
+      "injected_turns": 5,
+      "outcome_turns": 5,
+      "pass_rate": 1.0,
+      "avg_score": 0.93
+    },
+    {
+      "id": 13,
+      "skill": "researcher",
+      "status": "active",
+      "confidence": 0.86,
+      "evidence_count": 1,
+      "tip": "把「高置信度+短总耗时+修正次数达3次」解读为：结论可信且每轮修正成本极低，但修正次数已触及迭代上限，说明首轮自检的覆盖维度偏少而非修正逻辑有问题。此时不要继续",
+      "injected_turns": 5,
+      "outcome_turns": 5,
+      "pass_rate": 1.0,
+      "avg_score": 0.93
+    },
+    {
+      "id": 17,
+      "skill": "researcher",
+      "status": "active",
+      "confidence": 0.86,
+      "evidence_count": 1,
+      "tip": "把「修正次数/迭代上限」作为收敛判据而非质量判据：本例3次迭代已用满2次修正额度，说明首轮自检的维度数量本身够用、只是个别维度命中率低，此时不要再扩清单（会稀释",
+      "injected_turns": 5,
+      "outcome_turns": 5,
+      "pass_rate": 1.0,
+      "avg_score": 0.93
+    },
+    {
+      "id": 19,
+      "skill": "researcher",
+      "status": "active",
+      "confidence": 0.86,
+      "evidence_count": 1,
+      "tip": "把「修正次数达上限」与「单轮耗时极短」的并存解读为：修正成本低但修正额度被耗尽，说明首轮自检的拦截效率不足而非修正逻辑有问题。此时不要追加轮次，而应统计「修正额",
+      "injected_turns": 5,
+      "outcome_turns": 5,
+      "pass_rate": 1.0,
+      "avg_score": 0.93
+    },
+    {
+      "id": 3,
+      "skill": "writer",
+      "status": "active",
+      "confidence": 0.6,
+      "evidence_count": 1,
+      "tip": "首稿完成后先对照任务要求逐项自检再交付，把修正集中在一次迭代内完成，避免多轮小修；若首稿已基本达标则不必额外迭代。",
+      "injected_turns": 2,
+      "outcome_turns": 2,
+      "pass_rate": 1.0,
+      "avg_score": 0.925
+    },
+    {
+      "id": 4,
+      "skill": "writer",
+      "status": "active",
+      "confidence": 0.6,
+      "evidence_count": 1,
+      "tip": "修正时只改自检中确认有问题的具体段落或表述，不要借机重写未标记问题的部分，把改动范围控制在问题清单内，避免修正引入新偏差。",
+      "injected_turns": 2,
+      "outcome_turns": 2,
+      "pass_rate": 1.0,
+      "avg_score": 0.925
+    },
+    {
+      "id": 5,
+      "skill": "writer",
+      "status": "active",
+      "confidence": 0.68,
+      "evidence_count": 1,
+      "tip": "把自检结论先转成一份显式问题清单（每条对应具体段落/表述），修正时逐条勾销；若清单为空或仅剩主观偏好类问题，直接交付不再迭代，避免为凑迭代次数做无问题依据的改动",
+      "injected_turns": 2,
+      "outcome_turns": 2,
+      "pass_rate": 1.0,
+      "avg_score": 0.925
+    },
+    {
+      "id": 6,
+      "skill": "writer",
+      "status": "active",
+      "confidence": 0.65,
+      "evidence_count": 1,
+      "tip": "修正前先判断剩余问题是否值得再开一轮：若问题清单里只剩措辞润色等低影响项，就在当前这轮一并改完并交付，不要为追求完美再触发第3次迭代；把迭代预算留给真正影响任务",
+      "injected_turns": 2,
+      "outcome_turns": 2,
+      "pass_rate": 1.0,
+      "avg_score": 0.925
+    }
+  ],
+  "zero_injection": [
+    1,
+    2,
+    7,
+    9,
+    14,
+    15,
+    16,
+    18
+  ],
+  "zero_pass": []
+}

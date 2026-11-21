@@ -68,3 +68,9 @@ assets/_tts_*.mp3
 # 录制工具与原始素材（脚本自动下载/生成）
 /tools/
 docs/demo/
+
+# 实验报告输出（历史报告已入库，新报告不再跟踪）
+reports/
+
+# 本地发布脚本
+publish.ps1

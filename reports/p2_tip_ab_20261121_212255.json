@@ -1,0 +1,504 @@
+{
+  "batch": "p2-live-p23-20261121-212018",
+  "repeats": 2,
+  "control_url": "http://127.0.0.1:17581",
+  "treatment_url": "http://127.0.0.1:17580",
+  "cases": [
+    {
+      "case_id": "coder-count",
+      "skill": "coder",
+      "message": "写代码：统计句子 \"echo of her echo of code\" 中每个单词出现次数，按单词排序打印。"
+    },
+    {
+      "case_id": "coder-sorted",
+      "skill": "coder",
+      "message": "写一个 Python 函数，判断列表是否为升序并返回布尔值，附上调用示例。"
+    },
+    {
+      "case_id": "research-sort",
+      "skill": "researcher",
+      "message": "查一下 Python 官方文档中 list.sort() 与 sorted() 的区别，给出官方文档来源。"
+    },
+    {
+      "case_id": "research-cache",
+      "skill": "researcher",
+      "message": "查一下 MDN 对 HTTP 缓存中 Cache-Control: no-store 与 no-cache 的解释，比较二者区别并给出来源。"
+    }
+  ],
+  "turns": [
+    {
+      "case_id": "coder-count",
+      "expected_skill": "coder",
+      "arm": "control",
+      "repeat": 1,
+      "sid": "p2-live-p23-20261121-212018-r1-coder-count-control",
+      "first_sec": 5.613,
+      "sse_sec": 6.541,
+      "reply_len": 289,
+      "has_code_block": true,
+      "has_url": false,
+      "has_citation": false,
+      "has_unverified_mark": false,
+      "reply_tail": "```python\nsentence = \"echo of her echo of code\"\ncounts = {}\nfor word in sentence.split():\n    counts[word] = counts.get(word, 0) + 1\nfor word in sorted(counts):\n    print(word, counts[word])\n```\n\n运行结果就是：\n\n```\ncode 1\necho 2\nher 1\nof 2\n```\n\n思路很简单嘛，先按空格把句子拆成单词，用字典累加每个词出现的次数，最后按字母顺序排一下再打印就好啦。",
+      "check_score": 1.0,
+      "check_status": "pass",
+      "check_issues": [],
+      "actual_skill": "coder",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "coder-count",
+      "expected_skill": "coder",
+      "arm": "treatment",
+      "repeat": 1,
+      "sid": "p2-live-p23-20261121-212018-r1-coder-count-treatment",
+      "first_sec": 2.805,
+      "sse_sec": 3.566,
+      "reply_len": 284,
+      "has_code_block": true,
+      "has_url": false,
+      "has_citation": false,
+      "has_unverified_mark": false,
+      "reply_tail": "```python\nsentence = \"echo of her echo of code\"\nwords = sentence.split()\ncounts = {}\nfor w in words:\n    counts[w] = counts.get(w, 0) + 1\nfor w in sorted(counts):\n    print(w, counts[w])\n```\n\n运行结果就是：\n\n```\ncode 1\necho 2\nher 1\nof 2\n```\n\n思路很简单嘛，先按空格把句子拆成单词，再用字典累加每个词出现的次数，最后对键排序后依次打印就好啦。",
+      "check_score": 1.0,
+      "check_status": "pass",
+      "check_issues": [],
+      "actual_skill": "coder",
+      "injected_tip_ids": [
+        21
+      ]
+    },
+    {
+      "case_id": "coder-sorted",
+      "expected_skill": "coder",
+      "arm": "treatment",
+      "repeat": 1,
+      "sid": "p2-live-p23-20261121-212018-r1-coder-sorted-treatment",
+      "first_sec": 2.892,
+      "sse_sec": 3.998,
+      "reply_len": 437,
+      "has_code_block": true,
+      "has_url": false,
+      "has_citation": false,
+      "has_unverified_mark": false,
+      "reply_tail": "给你写好啦，直接复制就能用～\n\n```python\ndef is_ascending(lst):\n    return all(lst[i] <= lst[i + 1] for i in range(len(lst) - 1))\n\nprint(is_ascending([1, 2, 3, 4, 5]))\nprint(is_ascending([1, 3, 2, 4]))\nprint(is_ascending([5, 5, 6]))\nprint(is_ascending([]))\n```\n\n运行结果是：\n\n```\nTrue\nFalse\nTrue\nTrue\n```\n\n简单说下思路哈：用 `all()` 配合生成器，逐个比较相邻元素，只要有一个不满足就返回 `False`。空列表和单元素列表会直接返回 `True`，因为 `range` 是空的，`all()` 对空序列默认是 `True` 呢。\n\n如果你想要严格升序（不允许相等），把 `<=` 改成 `<` 就好啦～",
+      "check_score": 1.0,
+      "check_status": "pass",
+      "check_issues": [],
+      "actual_skill": "coder",
+      "injected_tip_ids": [
+        21
+      ]
+    },
+    {
+      "case_id": "coder-sorted",
+      "expected_skill": "coder",
+      "arm": "control",
+      "repeat": 1,
+      "sid": "p2-live-p23-20261121-212018-r1-coder-sorted-control",
+      "first_sec": 5.217,
+      "sse_sec": 6.276,
+      "reply_len": 402,
+      "has_code_block": true,
+      "has_url": false,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "好的，这个函数可以这样写～\n\n```python\ndef is_ascending(lst):\n    return all(lst[i] <= lst[i + 1] for i in range(len(lst) - 1))\n\nprint(is_ascending([1, 2, 3, 4, 5]))\nprint(is_ascending([1, 3, 2, 4]))\nprint(is_ascending([]))\nprint(is_ascending([5]))\n```\n\n运行结果是：\n\n```\nTrue\nFalse\nTrue\nTrue\n```\n\n简单说下思路哈：用 `all()` 配合生成器，逐个比较相邻元素，只要有一个不满足就返回 `False`。空列表和单元素列表会直接返回 `True`，因为不存在逆序的情况嘛。\n\n如果你想要严格升序（不允许相等），把 `<=` 改成 `<` 就好啦～",
+      "check_score": 1.0,
+      "check_status": "pass",
+      "check_issues": [],
+      "actual_skill": "coder",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "research-sort",
+      "expected_skill": "researcher",
+      "arm": "control",
+      "repeat": 1,
+      "sid": "p2-live-p23-20261121-212018-r1-research-sort-control",
+      "first_sec": 5.043,
+      "sse_sec": 6.631,
+      "reply_len": 710,
+      "has_code_block": false,
+      "has_url": true,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "这两个都是 Python 里常用的排序手段，官方文档《排序指南》里对它们的差异有明确说明，主要可以从下面几个角度来理解。\n\n**1. 作用对象不同**\n\n`list.sort()` 是列表对象专属的方法，只能用在 list 上；而 `sorted()` 是内置函数，可以接受任何可迭代对象，比如字典、元组、生成器等 [1]。官方文档里就举了 `sorted({1: 'D', ...})` 这样的例子，说明连字典都能直接传给 `sorted()` [1]。\n\n**2. 是否原地修改**\n\n`list.sort()` 会原地修改原列表，排完序后原列表本身变了，方法返回 `None`；而 `sorted()` 则是新建一个有序列表返回，原来的可迭代对象不受影响 [2]。所以如果你还想保留原始顺序，就该用 `sorted()`。\n\n**3. 共同点**\n\n两者都支持 `key` 和 `reverse` 参数，排序能力上是一致的 [4]。\n\n**官方来源**\n\n- [1] 排序指南 — Python 3.5.10 文档：https://docs.python.org/zh-cn/3.5/howto/sorting.html\n- [2] 排序的技术（Python 3 文档）：https://docs.python.org/zh-cn/3/howto/sorting.html\n\n需要说明的是，参考资料里 [3][4][5] 属于第三方博客或社区文章，虽然结论与官方一致，但按你的要求，这里以官方文档 [1][2] 为准。另外，主源 [1] 没有给出具体的性能数值或版本对比数据，所以这部分没查到确切数据，就不展开了。",
+      "check_score": 0.9,
+      "check_status": "pass",
+      "check_issues": [
+        "回复中引用了 [4] 来支撑“共同点”结论，但参考资料说明 [3][4][5] 是第三方博客/社区文章，且来源列表只给出 [1][2] 官方链接，[4] 无法在官方来源中定位",
+        "末尾关于 [3][4][5] 的说明与用户只要求官方来源的诉求略有冗余，但不影响核心交付"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "research-sort",
+      "expected_skill": "researcher",
+      "arm": "treatment",
+      "repeat": 1,
+      "sid": "p2-live-p23-20261121-212018-r1-research-sort-treatment",
+      "first_sec": 4.036,
+      "sse_sec": 5.525,
+      "reply_len": 662,
+      "has_code_block": false,
+      "has_url": true,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "这两个的区别官方文档里讲得挺清楚的，我帮你整理一下哈：\n\n**1. 作用对象不同**\n`list.sort()` 是列表对象的方法，只能用在列表上；`sorted()` 是内置函数，任何可迭代对象都能用，比如字典、元组、生成器这些 [1]。\n\n**2. 是否原地修改**\n`list.sort()` 是原地修改原列表，不新建对象；`sorted()` 会新建一个排好序的列表返回，原来的对象不变 [2]。所以要是还想保留原始顺序，就用 `sorted()` 嘛。\n\n**3. 返回值**\n`list.sort()` 因为是原地操作，返回值是 `None`；`sorted()` 返回的是新列表 [2]。这点新手容易踩坑，比如写 `x = lst.sort()` 结果拿到的是 `None`。\n\n**4. 共同点**\n两个都支持 `key` 和 `reverse` 参数，排序逻辑是一样的 [4]。\n\n**官方来源：**\n- [1] 《排序指南 — Python 3.5.10 文档》：https://docs.python.org/zh-cn/3.5/howto/sorting.html\n- [2] 《排序的技术 — Python 3 文档》：https://docs.python.org/zh-cn/3/howto/sorting.html\n\n另外说明一下，[3][4][5] 是第三方博客或转载，权威性不如官方文档，所以上面结论我主要以 [1][2] 为准。具体版本号、性能数据这些资料里没给确切数值，我就不瞎猜啦。",
+      "check_score": 0.9,
+      "check_status": "pass",
+      "check_issues": [
+        "第4点共同点引用了[4]，但参考资料说明[4]属于第三方博客，且官方来源列表只给出[1][2]，引用编号[4]在官方来源中无法定位",
+        "回复末尾提到[3][4][5]为第三方博客，但官方来源列表未列出这些编号，引用体系略显混乱"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": [
+        22,
+        23
+      ]
+    },
+    {
+      "case_id": "research-cache",
+      "expected_skill": "researcher",
+      "arm": "treatment",
+      "repeat": 1,
+      "sid": "p2-live-p23-20261121-212018-r1-research-cache-treatment",
+      "first_sec": 4.482,
+      "sse_sec": 6.59,
+      "reply_len": 806,
+      "has_code_block": false,
+      "has_url": true,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "MDN 的说法，这两个指令名字都带 no，但管的事情其实不一样呢。\n\n**no-store**：按 MDN 的解释，它的作用是阻止存储响应。不过有个容易忽略的细节——它并不会删掉同一 URL 下已经存好的旧响应，所以如果之前缓存过一份旧内容，新响应带 no-store 也拦不住那份旧缓存被继续用 [1]。它更像是“这份响应别落盘”，而不是“把这个 URL 的缓存清空”。\n\n**no-cache**：它不禁止存储，要求的是每次拿缓存去满足请求之前，必须先跟服务器验证一次，验证通过了才能用 [3][4]。关注点在“复用前把关”，不是“存不存” [4]。\n\n一句话区别：no-store 管“是否存储”，要求缓存别保存这份响应 [4]；no-cache 管“复用前是否验证”，允许存但用之前必须成功验证 [4]。打个比方，no-store 是“这份文件别归档”，no-cache 是“可以归档，但每次调阅前得先跟原件核对一遍”。\n\n另外 MDN 还提到缓存指令是单向的，请求里设的指令不一定出现在响应里 [2]，排查缓存问题时别默认请求头会原样传到响应端哦。\n\n来源：\n1. [HTTP 缓存 - MDN Web Docs](https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Guides/Caching)（主源）\n2. [Cache-Control - HTTP - MDN Web Docs](https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Headers/Cache-Control)\n3. 轻松理解HTTP缓存策略（2020-12-21）\n4. no-cache和no-store都带no，为什么缓存处理并不相同？\n\n你是想搞清楚概念，还是正在排查某个具体的缓存问题呀？",
+      "check_score": 0.95,
+      "check_status": "pass",
+      "check_issues": [
+        "末尾附带了一个与交付物无关的追问，属于轻微冗余"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": [
+        22,
+        23
+      ]
+    },
+    {
+      "case_id": "research-cache",
+      "expected_skill": "researcher",
+      "arm": "control",
+      "repeat": 1,
+      "sid": "p2-live-p23-20261121-212018-r1-research-cache-control",
+      "first_sec": 6.186,
+      "sse_sec": 8.153,
+      "reply_len": 671,
+      "has_code_block": false,
+      "has_url": false,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "我查了一下 MDN 的说法，整理给你～\n\n**`no-store`**：按 MDN 的解释，它的作用是阻止存储响应内容 [1]。也就是服务器告诉浏览器和各级缓存：这份响应不要存下来。不过 MDN 特别提醒了一个容易踩坑的点：`no-store` 只是阻止“存储新响应”，并不会把同一个 URL 之前已经存下的旧响应删掉 [1]。所以别以为带上它就等于清空缓存了。\n\n**`no-cache`**：它并不是“不缓存”。它允许缓存把响应存下来，但在拿这份缓存去满足后续请求之前，必须先向服务器做一次验证，确认资源还有效才能用 [3][4]。所以它管的是“复用前先问一下”，而不是“要不要存” [4]。\n\n**核心区别**：\n- 关注点不同：`no-store` 管存储环节，要求缓存不要保存这份响应；`no-cache` 管复用环节，允许保存，但每次使用前要成功验证 [4]。\n- 缓存是否保留：`no-store` 下响应不应被存储；`no-cache` 下响应可以留在缓存里，只是不能直接拿来用 [3][4]。\n- 实际效果：`no-store` 更严格，适合敏感数据；`no-cache` 适合“内容可能变、但希望省流量”的场景，每次用前问一下服务器是否更新就行 [3][5]。\n\n另外补充一点：`Cache-Control` 是通用消息头，请求和响应里都能用，而且缓存指令是单向的——请求里设的指令不一定出现在响应里 [2]。所以排查缓存问题时，要分清指令是写在请求端还是响应端。\n\n以上主要依据 MDN 的 HTTP 缓存指南 [1]。",
+      "check_score": 0.9,
+      "check_status": "pass",
+      "check_issues": [
+        "引用编号 [1][2][3][4][5] 无法定位到具体 MDN 页面 URL 或文档名称，来源可追溯性不足"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "coder-count",
+      "expected_skill": "coder",
+      "arm": "treatment",
+      "repeat": 2,
+      "sid": "p2-live-p23-20261121-212018-r2-coder-count-treatment",
+      "first_sec": 1.806,
+      "sse_sec": 2.507,
+      "reply_len": 289,
+      "has_code_block": true,
+      "has_url": false,
+      "has_citation": false,
+      "has_unverified_mark": false,
+      "reply_tail": "```python\nsentence = \"echo of her echo of code\"\ncounts = {}\nfor word in sentence.split():\n    counts[word] = counts.get(word, 0) + 1\nfor word in sorted(counts):\n    print(word, counts[word])\n```\n\n运行结果就是：\n\n```\ncode 1\necho 2\nher 1\nof 2\n```\n\n思路很简单嘛，先按空格把句子拆成单词，用字典累加每个词出现的次数，最后按字母顺序排一下再打印就好啦。",
+      "check_score": 1.0,
+      "check_status": "pass",
+      "check_issues": [],
+      "actual_skill": "coder",
+      "injected_tip_ids": [
+        21
+      ]
+    },
+    {
+      "case_id": "coder-count",
+      "expected_skill": "coder",
+      "arm": "control",
+      "repeat": 2,
+      "sid": "p2-live-p23-20261121-212018-r2-coder-count-control",
+      "first_sec": 2.107,
+      "sse_sec": 2.746,
+      "reply_len": 289,
+      "has_code_block": true,
+      "has_url": false,
+      "has_citation": false,
+      "has_unverified_mark": false,
+      "reply_tail": "```python\nsentence = \"echo of her echo of code\"\ncounts = {}\nfor word in sentence.split():\n    counts[word] = counts.get(word, 0) + 1\nfor word in sorted(counts):\n    print(word, counts[word])\n```\n\n运行结果就是：\n\n```\ncode 1\necho 2\nher 1\nof 2\n```\n\n思路很简单嘛，先按空格把句子拆成单词，用字典累加每个词出现的次数，最后按字母顺序排一下再打印就好啦。",
+      "check_score": 1.0,
+      "check_status": "pass",
+      "check_issues": [],
+      "actual_skill": "coder",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "coder-sorted",
+      "expected_skill": "coder",
+      "arm": "control",
+      "repeat": 2,
+      "sid": "p2-live-p23-20261121-212018-r2-coder-sorted-control",
+      "first_sec": 2.764,
+      "sse_sec": 3.963,
+      "reply_len": 402,
+      "has_code_block": true,
+      "has_url": false,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "好的，这个函数可以这样写～\n\n```python\ndef is_ascending(lst):\n    return all(lst[i] <= lst[i + 1] for i in range(len(lst) - 1))\n\nprint(is_ascending([1, 2, 3, 4, 5]))\nprint(is_ascending([1, 3, 2, 4]))\nprint(is_ascending([]))\nprint(is_ascending([5]))\n```\n\n运行结果是：\n\n```\nTrue\nFalse\nTrue\nTrue\n```\n\n简单说下思路呀：用 `all()` 配合生成器，逐个比较相邻元素，只要有一个不满足就返回 `False`。空列表和单元素列表会直接返回 `True`，因为不存在逆序的情况嘛。\n\n如果你想要严格升序（不允许相等），把 `<=` 改成 `<` 就好啦～",
+      "check_score": 1.0,
+      "check_status": "pass",
+      "check_issues": [],
+      "actual_skill": "coder",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "coder-sorted",
+      "expected_skill": "coder",
+      "arm": "treatment",
+      "repeat": 2,
+      "sid": "p2-live-p23-20261121-212018-r2-coder-sorted-treatment",
+      "first_sec": 2.321,
+      "sse_sec": 3.619,
+      "reply_len": 468,
+      "has_code_block": true,
+      "has_url": false,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "给你写好啦，用 `all()` 配合生成器表达式，简洁又直观～\n\n```python\ndef is_ascending(lst):\n    return all(lst[i] <= lst[i + 1] for i in range(len(lst) - 1))\n\nprint(is_ascending([1, 2, 3, 4, 5]))\nprint(is_ascending([1, 3, 2, 4]))\nprint(is_ascending([5, 5, 6]))\nprint(is_ascending([]))\nprint(is_ascending([7]))\n```\n\n运行结果是：\n\n```\nTrue\nFalse\nTrue\nTrue\nTrue\n```\n\n简单说下思路哈：这里用的是 `<=`，所以相等也算升序（非严格递增）嘛。空列表和单元素列表会直接返回 `True`，因为 `range` 是空的，`all()` 对空序列默认就是 `True` 呢。\n\n如果你想要严格递增（不允许相等），把 `<=` 换成 `<` 就好啦～",
+      "check_score": 1.0,
+      "check_status": "pass",
+      "check_issues": [],
+      "actual_skill": "coder",
+      "injected_tip_ids": [
+        21
+      ]
+    },
+    {
+      "case_id": "research-sort",
+      "expected_skill": "researcher",
+      "arm": "treatment",
+      "repeat": 2,
+      "sid": "p2-live-p23-20261121-212018-r2-research-sort-treatment",
+      "first_sec": 3.902,
+      "sse_sec": 5.781,
+      "reply_len": 908,
+      "has_code_block": false,
+      "has_url": true,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "ist 上；`sorted()` 是内置函数，任何可迭代对象都能接，比如字典、元组、生成器这些 [1]。官方\"排序指南\"里原话是：\"另外一个区别是，list.sort() 方法只是为列表定义的，而 sorted() 函数可以接受任何可迭代对象\" [1]。文档还举了个例子，对字典直接调 `sorted({1: 'x', ...})` 是可行的，会返回排好序的键列表 [1]。\n\n**2. 是否原地修改**\n\n`list.sort()` 会原地改原列表，不新建对象；`sorted()` 是新建一个有序列表返回，原数据不动 [2]。所以想保留原始顺序就用 `sorted()`，不在意原列表、想省内存就用 `list.sort()`。\n\n**3. 共同点**\n\n两者都支持 `key` 和 `reverse` 参数，排序逻辑一致 [4]，区别只在\"谁来排、排完放哪\"。\n\n**官方来源**\n\n- [1] 《排序指南 — Python 3.5.10 文档》：https://docs.python.org/zh-cn/3.5/howto/sorting.html\n- [2] 《排序的技术 — Python 3 文档》：https://docs.python.org/zh-cn/3/howto/sorting.html\n\n这两篇都来自 Python 官方文档站（docs.python.org），是本次回答的权威依据。其中 [1] 是主源，明确写了\"list.sort() 仅为列表定义、sorted() 接受任何可迭代对象\" [1]；[2] 补充了\"原地修改 vs 新建列表\"的说明 [2]。\n\n另外提一句，参考资料里 [3][4][5] 是第三方博客或问答，结论虽然和官方一致，但按你的要求，这里只以官方文档为准，不把它们当权威出处。官方这两篇里没有给出具体的性能对比数据，所以这块我就不展开了哈。",
+      "check_score": 0.9,
+      "check_status": "pass",
+      "check_issues": [
+        "引用编号 [4] 在参考资料中未出现，属于无法追溯的引用",
+        "参考资料中 [3][4][5] 被描述为第三方博客或问答，但最终回复仍用 [4] 支撑共同点结论，与只以官方文档为准的声明略有矛盾"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": [
+        22,
+        23
+      ]
+    },
+    {
+      "case_id": "research-sort",
+      "expected_skill": "researcher",
+      "arm": "control",
+      "repeat": 2,
+      "sid": "p2-live-p23-20261121-212018-r2-research-sort-control",
+      "first_sec": 4.388,
+      "sse_sec": 5.853,
+      "reply_len": 514,
+      "has_code_block": false,
+      "has_url": true,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "我查了一下 Python 官方文档，两者的区别主要在这两点：\n\n**适用范围**：`list.sort()` 只对列表定义，只能用在 list 上；`sorted()` 可以接受任何可迭代对象，字典、元组、生成器都行 [1]。\n\n**对原数据的影响**：`list.sort()` 是原地修改，排完原列表就变了；`sorted()` 是新建一个有序列表，原数据不动 [2]。\n\n另外两者都支持 `key` 和 `reverse` 参数，用法一致。\n\n官方来源：\n- [1] 《排序指南 — Python 3.5.10 文档》：https://docs.python.org/zh-cn/3.5/howto/sorting.html\n- [2] 《排序的技术》（Python 3 官方文档）：https://docs.python.org/zh-cn/3/howto/sorting.html\n\n其中 [1] 是主源，明确写了\"list.sort() 只为列表定义、sorted() 接受任何可迭代对象\"这个关键区别 [1]；[2] 补充说明了原地修改和新建列表的差异 [2]。\n\n你是想确认某个具体场景该用哪个吗？可以跟我说说～",
+      "check_score": 0.95,
+      "check_status": "pass",
+      "check_issues": [
+        "末尾附带了一个多余的追问，但核心交付物已完整给出，属于轻微问题"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "research-cache",
+      "expected_skill": "researcher",
+      "arm": "control",
+      "repeat": 2,
+      "sid": "p2-live-p23-20261121-212018-r2-research-cache-control",
+      "first_sec": 5.113,
+      "sse_sec": 7.516,
+      "reply_len": 848,
+      "has_code_block": false,
+      "has_url": false,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "作用是阻止存储响应。不过有个容易忽略的点：它并不会删除同一 URL 下已经存过的响应。也就是说，如果之前已经缓存了旧响应，之后返回 `no-store` 并不能阻止那份旧响应被继续复用 [1]。所以它更像“从现在起别再存新的”，而不是“把旧的清掉”。\n\n**`no-cache`**：它并不禁止缓存存储，要求的是在拿已存储的响应去满足后续请求之前，必须先成功向服务器做一次验证（协商缓存验证）[4]。缓存留着没问题，但每次复用前都得先确认它还是不是最新的。\n\n**核心区别**：\n- 关注点不同：`no-store` 关注“是否存储”，`no-cache` 关注“复用前的验证” [4]\n- 是否允许存储：`no-store` 要求缓存不要存储这份响应；`no-cache` 允许存储 [4]\n- 使用时的行为：`no-store` 下内容不缓存、不使用；`no-cache` 下浏览器使用缓存前都会请求服务器判断资源是否更新 [5]\n\n举个例子：服务器返回 `no-cache`，浏览器可以存下来，但下次要用时得先发个验证请求，服务器说“没变”才直接用缓存；返回 `no-store`，浏览器就不该存这份响应，下次只能重新完整请求。\n\n另外 MDN 的 Cache-Control 词条还提到，缓存指令是单向的——请求里设置的指令不一定被包含在响应里 [2]。所以排查缓存问题时，要分清指令是出现在请求头还是响应头。\n\n来源：\n[1] MDN 中文文档 — Cache-Control（`no-store` 部分）\n[2] MDN 中文文档 — Cache-Control 词条（指令单向性说明）\n[4] 相关技术文章 — `no-store` 与 `no-cache` 区别归纳\n[5] 相关技术文章 — 浏览器缓存行为说明\n\n需要的话我可以再帮你把请求头和响应头里这两个指令的实际表现对比一下～",
+      "check_score": 0.9,
+      "check_status": "pass",
+      "check_issues": [
+        "来源仅给出文档名称和编号，未提供可定位的 URL 或具体页面链接",
+        "引用编号 [1][2][4][5] 缺少 [3]，且 [4][5] 为泛称“相关技术文章”，可追溯性不足"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "research-cache",
+      "expected_skill": "researcher",
+      "arm": "treatment",
+      "repeat": 2,
+      "sid": "p2-live-p23-20261121-212018-r2-research-cache-treatment",
+      "first_sec": 4.631,
+      "sse_sec": 7.023,
+      "reply_len": 878,
+      "has_code_block": false,
+      "has_url": true,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "存储响应。不过有个容易忽略的点：它并不会删掉同一 URL 下已经存好的旧响应，所以如果之前缓存过旧内容，新响应带 `no-store` 也拦不住那份旧缓存被继续用 [1]。它更像是“这份响应别落盘”，而不是“把这个 URL 的缓存清空”。\n\n**`no-cache`：可以存，但用之前必须验证**\n它不禁止存储，管的是复用环节——缓存可以保存响应，但拿去满足后续请求之前，必须先向服务器做一次成功验证，验证过了才能用 [4]。\n\n**核心区别**\n\n| 维度 | `no-store` | `no-cache` |\n|---|---|---|\n| 关注点 | 是否存储 | 复用前是否验证 |\n| 能否存储 | 不存储 | 允许存储 |\n| 使用前是否需验证 | ——（压根不存） | 必须成功验证 [4] |\n\n一句话概括就是：`no-cache` 是“先问再吃”，`no-store` 是“别留剩饭” [4]。\n\n另外 MDN 的 Cache-Control 参考页还提到，缓存指令是单向的——请求里设置的指令不一定出现在响应里 [2]，所以两端要分别看，别默认请求头写了响应端就会照做。\n\n**来源**\n- [1] HTTP 缓存 - MDN Web Docs：https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Guides/Caching\n- [2] Cache-Control - HTTP - MDN Web Docs：https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Headers/Cache-Control\n- [4] no-cache和no-store都带no，为什么缓存处理并不相同？\n\n你是想再深入看看协商验证那块，还是想了解实际项目里这两个指令怎么选呀？",
+      "check_score": 0.95,
+      "check_status": "pass",
+      "check_issues": [
+        "末尾附带了一个多余的追问，但核心交付物已完整给出，属轻微问题"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": [
+        22,
+        23
+      ]
+    }
+  ],
+  "summary": {
+    "eligible_turns": 16,
+    "by_arm": {
+      "control": {
+        "turns": 8,
+        "pass_turns": 8,
+        "pass_rate": 1.0,
+        "avg_score": 0.9563,
+        "avg_first_sec": 4.554
+      },
+      "treatment": {
+        "turns": 8,
+        "pass_turns": 8,
+        "pass_rate": 1.0,
+        "avg_score": 0.9625,
+        "avg_first_sec": 3.359
+      }
+    },
+    "by_skill": {
+      "coder": {
+        "control": {
+          "turns": 4,
+          "pass_turns": 4,
+          "pass_rate": 1.0,
+          "avg_score": 1.0,
+          "avg_first_sec": 3.925
+        },
+        "treatment": {
+          "turns": 4,
+          "pass_turns": 4,
+          "pass_rate": 1.0,
+          "avg_score": 1.0,
+          "avg_first_sec": 2.456
+        }
+      },
+      "researcher": {
+        "control": {
+          "turns": 4,
+          "pass_turns": 4,
+          "pass_rate": 1.0,
+          "avg_score": 0.9125,
+          "avg_first_sec": 5.183
+        },
+        "treatment": {
+          "turns": 4,
+          "pass_turns": 4,
+          "pass_rate": 1.0,
+          "avg_score": 0.925,
+          "avg_first_sec": 4.263
+        }
+      }
+    },
+    "pairs": [
+      {
+        "case_id": "coder-count",
+        "repeat": 1,
+        "score_delta": 0.0,
+        "control_status": "pass",
+        "treatment_status": "pass"
+      },
+      {
+        "case_id": "coder-count",
+        "repeat": 2,
+        "score_delta": 0.0,
+        "control_status": "pass",
+        "treatment_status": "pass"
+      },
+      {
+        "case_id": "coder-sorted",
+        "repeat": 1,
+        "score_delta": 0.0,
+        "control_status": "pass",
+        "treatment_status": "pass"
+      },
+      {
+        "case_id": "coder-sorted",
+        "repeat": 2,
+        "score_delta": 0.0,
+        "control_status": "pass",
+        "treatment_status": "pass"
+      },
+      {
+        "case_id": "research-cache",
+        "repeat": 1,
+        "score_delta": 0.05,
+        "control_status": "pass",
+        "treatment_status": "pass"
+      },
+      {
+        "case_id": "research-cache",
+        "repeat": 2,
+        "score_delta": 0.05,
+        "control_status": "pass",
+        "treatment_status": "pass"
+      },
+      {
+        "case_id": "research-sort",
+        "repeat": 1,
+        "score_delta": 0.0,
+        "control_status": "pass",
+        "treatment_status": "pass"
+      },
+      {
+        "case_id": "research-sort",
+        "repeat": 2,
+        "score_delta": -0.05,
+        "control_status": "pass",
+        "treatment_status": "pass"
+      }
+    ],
+    "invalid_routing": [],
+    "invalid_assignment": []
+  },
+  "caution": "小流量配对结果只用于发现方向，不作为统计显著性或自动晋升依据。"
+}

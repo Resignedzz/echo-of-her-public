@@ -1,0 +1,281 @@
+{
+  "batch": "m2-tips-20261121-a",
+  "repeats": 2,
+  "control_url": "http://127.0.0.1:17581",
+  "treatment_url": "http://127.0.0.1:17580",
+  "cases": [
+    {
+      "case_id": "research-sort",
+      "skill": "researcher",
+      "message": "查一下 Python 官方文档中 list.sort() 与 sorted() 的区别，给出官方文档来源。"
+    },
+    {
+      "case_id": "research-cache",
+      "skill": "researcher",
+      "message": "查一下 MDN 对 HTTP 缓存中 Cache-Control: no-store 与 no-cache 的解释，比较二者区别并给出来源。"
+    }
+  ],
+  "turns": [
+    {
+      "case_id": "research-sort",
+      "expected_skill": "researcher",
+      "arm": "control",
+      "repeat": 1,
+      "sid": "m2-tips-20261121-a-r1-research-sort-control",
+      "first_sec": 5.899,
+      "sse_sec": 7.656,
+      "reply_len": 580,
+      "has_code_block": false,
+      "has_url": true,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "这两个确实容易混，我帮你理一下哈～\n\n**核心区别就两点：**\n\n1. **作用对象不同**：`list.sort()` 是列表自带的方法，只能用在列表上；`sorted()` 是内置函数，任何可迭代对象（字典、元组、生成器都行）都能用 [1]。\n\n2. **是否原地修改**：`list.sort()` 会直接改原列表，返回值是 `None`；`sorted()` 是新建一个有序列表，原对象不动 [2]。\n\n共同点是都支持 `key` 和 `reverse` 参数 [4]。\n\n简单记：**要改原列表、对象又是列表，用 `list.sort()`；要保留原数据、或者对象不是列表，用 `sorted()`。**\n\n官方来源在这儿：\n- [1] 《排序指南 — Python 3.5.10 文档》：https://docs.python.org/zh-cn/3.5/howto/sorting.html\n- [2] 《排序的技术 — Python 3 文档》：https://docs.python.org/zh-cn/3/howto/sorting.html\n\n这两个都是 docs.python.org 的中文页面，[1] 是主源。另外 [3][4][5] 是第三方博客，只作辅助理解，没当主要依据哈。\n\n你是想确认某个具体场景该用哪个嘛？可以跟我说说～",
+      "check_score": 0.9,
+      "check_status": "pass",
+      "check_issues": [
+        "末尾附带了一个多余的追问，但核心交付物已完整给出，属轻微问题"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "research-sort",
+      "expected_skill": "researcher",
+      "arm": "treatment",
+      "repeat": 1,
+      "sid": "m2-tips-20261121-a-r1-research-sort-treatment",
+      "first_sec": 5.873,
+      "sse_sec": 7.741,
+      "reply_len": 807,
+      "has_code_block": false,
+      "has_url": true,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "ython 里常用的排序手段，官方文档（Python 官方中文文档的「排序指南」）对它们的区别讲得挺清楚的，主要有两点：\n\n**1. 作用对象不同**\n- `list.sort()` 是列表（list）专属的方法，只能用在列表上 [1]。\n- `sorted()` 是内置函数，可以接受任何可迭代对象，比如字典、元组、生成器等 [1]。\n\n官方文档里举了个直观的例子：对一个字典直接调用 `sorted()` 是可行的，因为它会遍历字典的键来排序 [1]。\n\n**2. 是否原地修改**\n- `list.sort()` 会原地修改原列表，列表本身被重新排列，方法返回 `None` [2]。\n- `sorted()` 则是新建一个有序列表并返回，原对象保持不变 [2]。\n\n所以如果你还需要保留原始顺序，就该用 `sorted()`；如果不在意原列表、想省内存，用 `list.sort()` 更合适。\n\n| 对比项 | `list.sort()` | `sorted()` |\n|---|---|---|\n| 适用范围 | 仅列表 | 任何可迭代对象 |\n| 是否原地修改 | 是，返回 `None` | 否，返回新列表 |\n\n**官方来源：**\n- [1] Python 官方文档《排序指南》（Python 3.5.10 中文版）：https://docs.python.org/zh-cn/3.5/howto/sorting.html\n- [2] Python 官方文档《排序的技术》（Python 3 中文版）：https://docs.python.org/zh-cn/3/howto/sorting.html\n\n这两条都来自 Python 官方文档站（docs.python.org），是这次回答的核心依据。另外补充一句，网上有些第三方博客也讲这个，但只作辅助理解，不作为官方结论引用哈。",
+      "check_score": 1.0,
+      "check_status": "pass",
+      "check_issues": [],
+      "actual_skill": "researcher",
+      "injected_tip_ids": [
+        22
+      ]
+    },
+    {
+      "case_id": "research-cache",
+      "expected_skill": "researcher",
+      "arm": "treatment",
+      "repeat": 1,
+      "sid": "m2-tips-20261121-a-r1-research-cache-treatment",
+      "first_sec": 5.581,
+      "sse_sec": 7.01,
+      "reply_len": 367,
+      "has_code_block": false,
+      "has_url": false,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "我这边查到的资料里没有 MDN 官方页面，返回的都是百度知道、面试题博客这类第三方内容，所以下面说的不能算 MDN 原文，只能当参考哈。\n\n按这些资料的说法：\n\n- **no-cache**：不是不缓存，而是\"可以存，但每次用之前必须向服务器验证一下\"，靠 ETag、Last-Modified 这些来判断还能不能用 [3][4]。\n- **no-store**：才是真正的不缓存，浏览器完全不保存这份资源，每次都得重新下载 [3]，一般用在支付页这类敏感数据上 [4]。\n\n简单说就是：no-cache 管\"用之前先问一句\"，no-store 管\"压根别存\" [3][4][5]。\n\n不过你明确要 MDN 的解释，我这边确实没拿到官方原文，建议你直接去 MDN 的 `Cache-Control` 页面确认一下权威表述，会更稳妥呢。",
+      "check_score": 0.35,
+      "check_status": "low",
+      "check_issues": [
+        "用户明确要求查 MDN 对 no-store 与 no-cache 的解释并给出来源，但最终回复没有提供任何 MDN 官方内容或可定位的 MDN 来源（URL/页面名称），核心交付物缺失",
+        "回复仅复述第三方资料，未完成'MDN 解释'这一核心任务；诚实说明资料不足不能替代核心答案",
+        "引用编号 [3][4][5] 虽在参考资料中存在，但用户要求的是 MDN 来源，未满足来源可追溯性要求"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": [
+        22
+      ]
+    },
+    {
+      "case_id": "research-cache",
+      "expected_skill": "researcher",
+      "arm": "control",
+      "repeat": 1,
+      "sid": "m2-tips-20261121-a-r1-research-cache-control",
+      "first_sec": 5.645,
+      "sse_sec": 7.733,
+      "reply_len": 658,
+      "has_code_block": false,
+      "has_url": false,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "嗯，我查了一下，不过得先跟你说清楚：我手头这几份参考资料里没有 MDN 的原文，都是中文技术文章和问答，所以下面整理的是这些资料里的说法，不是 MDN 官方表述哈 [3][4][5]。\n\n简单说呢，**no-cache 不是“不缓存”**。它允许资源存到本地，但每次用之前必须向服务器验证一下还有没有效，验证会用到 ETag、Last-Modified 这些机制 [3][4]。它管的是“能不能直接用”，不是“能不能存”。\n\n**no-store 才是彻底不缓存**，浏览器不会保存这份资源的任何副本，每次请求都重新下载 [3][5]。资料里把它当成安全性最高的选项，适合支付页面这类敏感数据 [4]。\n\n区别主要在这几块：\n- 是否落盘：no-cache 还是会缓存到本地，只是用前要验证 [5]；no-store 完全不在客户端存 [5]。\n- 验证环节：no-cache 会走服务器验证，可能返回 304 复用本地副本 [3]；no-store 没这一步，每次都是完整下载 [3]。\n- 适用场景：no-cache 适合需要频繁验证的 HTML 文件 [4]；no-store 适合敏感数据，比如支付页面 [4]。\n\n还有个容易搞混的点：很多人看字面以为 no-cache 就是“不缓存”，其实它更接近“强制验证后再用” [4]，真正不缓存的是 no-store。\n\n不过你要是想要 MDN 的权威定义，我这边资料里没有那个链接，就不瞎补了，建议直接去 MDN 的 Cache-Control 文档页面看一下～",
+      "check_score": 0.45,
+      "check_status": "low",
+      "check_issues": [
+        "用户明确要求查 MDN 对 no-store 与 no-cache 的解释并给出来源，但回复未提供 MDN 原文或可定位的 MDN 来源（URL/页面），核心交付物缺失",
+        "回复中的引用编号 [3][4][5] 在技能参考资料中无对应可定位来源，来源不可追溯",
+        "回复实质是复述非 MDN 的中文资料，未完成“查 MDN 解释”这一任务"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "research-sort",
+      "expected_skill": "researcher",
+      "arm": "treatment",
+      "repeat": 2,
+      "sid": "m2-tips-20261121-a-r2-research-sort-treatment",
+      "first_sec": 3.889,
+      "sse_sec": 5.856,
+      "reply_len": 843,
+      "has_code_block": false,
+      "has_url": true,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "`list.sort()` 是列表专属的方法，只能用在 list 上；`sorted()` 是内置函数，任何可迭代对象都能用，比如字典、元组、生成器 [1]。官方文档里就举了直接对字典调用 `sorted()` 的例子，这个用 `list.sort()` 是做不到的 [1]。\n\n**2. 是否原地修改（最核心的区别）**\n`list.sort()` 会原地修改原列表，不新建列表；`sorted()` 则是新建一个有序列表返回，原对象不变 [2]。所以想保留原始顺序就用 `sorted()`，不在意原数据就用 `list.sort()` 更直接。\n\n**3. 返回值**\n`list.sort()` 返回 `None`（因为它改的是原列表本身），`sorted()` 返回排好序的新列表 [2]。这点写代码时容易踩坑，比如把 `list.sort()` 的结果赋给变量，拿到的会是 `None`。\n\n**4. 共同点**\n两者都支持 `key` 和 `reverse` 参数，排序能力本身是一致的 [4]。\n\n**官方来源：**\n- [1] 《排序指南 — Python 3.5.10 文档》：https://docs.python.org/zh-cn/3.5/howto/sorting.html\n- [2] 《排序的技术》（Python 官方中文文档）：https://docs.python.org/zh-cn/3/howto/sorting.html\n\n其中 [1] 是主源，明确写了\"`list.sort()` 方法只是为列表定义的，而 `sorted()` 函数可以接受任何可迭代对象\"；[2] 补充了原地修改和新建列表的对比。另外提醒一下，主源 [1] 对应的是 Python 3.5 版本的文档哦。\n\n你是想在实际写代码时选一个用嘛？可以跟我说说具体场景，我帮你看看用哪个更合适～",
+      "check_score": 0.9,
+      "check_status": "pass",
+      "check_issues": [
+        "末尾附带了一个与交付物无关的追问（询问使用场景），属于轻微冗余，但不影响核心任务完成"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": [
+        22
+      ]
+    },
+    {
+      "case_id": "research-sort",
+      "expected_skill": "researcher",
+      "arm": "control",
+      "repeat": 2,
+      "sid": "m2-tips-20261121-a-r2-research-sort-control",
+      "first_sec": 3.673,
+      "sse_sec": 5.542,
+      "reply_len": 803,
+      "has_code_block": false,
+      "has_url": true,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "都能排序，但官方文档里明确说了几个关键区别，我帮你理一下哈。\n\n**1. 作用对象不同**\n`list.sort()` 是列表对象的方法，只能用在列表上；`sorted()` 是内置函数，任何可迭代对象都能接，比如字典、元组、生成器 [1]。官方文档里还举了个例子，`sorted({1: 'D', ...})` 可以直接对字典排序，`list.sort()` 就做不到 [1]。\n\n**2. 是否原地修改**\n这是最核心的区别。`list.sort()` 会原地改原列表，不新建列表；`sorted()` 会新建一个有序列表返回，原对象不动 [2]。所以你要是还想保留原始顺序，就得用 `sorted()`。\n\n**3. 返回值**\n`list.sort()` 返回 `None`，因为它直接改原列表；`sorted()` 返回排序后的新列表 [2]。这点写代码时挺容易踩坑的，比如 `x = mylist.sort()`，拿到的 `x` 其实是 `None`。\n\n**4. 共同点**\n两者都支持 `key` 和 `reverse` 参数，排序逻辑是一致的 [4]。\n\n**官方来源**\n- 主源：[排序指南 — Python 3.5.10 文档](https://docs.python.org/zh-cn/3.5/howto/sorting.html) [1]\n- 补充参考：[排序的技术 — Python 3 文档](https://docs.python.org/zh-cn/3/howto/sorting.html) [2]\n\n说明一下哈，参考资料里 [3][4][5] 是第三方博客或转载，结论虽然一致，但我按你的要求以官方文档 [1][2] 为准，没采用它们的说法。另外如果你想知道 3.5 和最新 3.x 之间有没有版本差异，主源 [1] 里没给具体对比，这块我没查到确切信息呢。",
+      "check_score": 0.9,
+      "check_status": "pass",
+      "check_issues": [
+        "第4点“共同点”引用了 [4]，但参考资料说明 [4] 是第三方博客/转载，且回复自称以官方文档 [1][2] 为准，引用编号与来源声明不一致",
+        "“排序逻辑是一致的”这一结论在官方来源 [1][2] 中未明确给出，存在轻微超出官方来源的推断"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "research-cache",
+      "expected_skill": "researcher",
+      "arm": "control",
+      "repeat": 2,
+      "sid": "m2-tips-20261121-a-r2-research-cache-control",
+      "first_sec": 4.563,
+      "sse_sec": 6.538,
+      "reply_len": 868,
+      "has_code_block": false,
+      "has_url": false,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "注。\n\n**no-cache：不是“不缓存”，而是“必须验证”**\n\n这是最容易被误解的一条。no-cache 并不禁止浏览器把资源存到本地，它要求的是：每次使用缓存前，必须先向服务器确认资源是否还有效（通常借助 ETag 和 Last-Modified 做条件请求）[3][4]。资料里明确点出，它适合需要频繁验证的 HTML 文件这类场景 [4]。\n\n**no-store：彻底不缓存**\n\nno-store 才是真正意义上的“完全不缓存”。浏览器不会在客户端保存该资源的任何数据，每次都要重新下载 [3][5]。资料建议把它用在敏感数据上，比如支付页面，安全性最高 [4]。\n\n**关键区别对比**\n\n| 维度 | no-cache | no-store |\n|------|----------|----------|\n| 是否允许本地存储 | 允许，但仍会缓存到本地 [5] | 完全不存储 [5] |\n| 使用前是否需验证 | 必须向服务器验证 [3] | 无缓存可用，直接重新下载 [3] |\n| 典型场景 | 频繁变动的 HTML 文件 [4] | 支付页等敏感数据 [4] |\n\n**一句话总结**\n\nno-cache 是“可以存，但用之前得问服务器”；no-store 是“压根别存”。前者侧重**验证**，后者侧重**禁止存储**，安全级别上 no-store 更高 [4][5]。\n\n**关于来源的说明**\n\n参考资料中没有 MDN 原文，以上内容来自 [3][4][5] 三篇中文技术文章，其中 [3] 和 [4] 对两者差异的表述最清晰。如果你需要 MDN 的权威定义，建议直接查阅 MDN 的 Cache-Control 页面，本批资料无法提供该来源。另外，主源 [1] 只是一条关于 httpd.conf 配置的问答，未涉及这两个指令的具体解释，故未采用其数值或结论。",
+      "check_score": 0.55,
+      "check_status": "low",
+      "check_issues": [
+        "用户明确要求 MDN 对 no-store 与 no-cache 的解释并给出来源，但回复未提供任何 MDN 内容或可定位的 MDN 来源（URL/页面名），核心交付物缺失",
+        "回复仅基于中文技术文章整理，未完成“查 MDN”这一核心任务；诚实说明资料不足不能替代用户要求的关键答案",
+        "引用编号 [3][4][5] 在技能参考资料中无对应可定位来源，来源可追溯性不足"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": []
+    },
+    {
+      "case_id": "research-cache",
+      "expected_skill": "researcher",
+      "arm": "treatment",
+      "repeat": 2,
+      "sid": "m2-tips-20261121-a-r2-research-cache-treatment",
+      "first_sec": 4.172,
+      "sse_sec": 6.513,
+      "reply_len": 900,
+      "has_code_block": false,
+      "has_url": false,
+      "has_citation": true,
+      "has_unverified_mark": false,
+      "reply_tail": "思是这样的：\n\n**no-cache**：名字容易让人误会，它并不是\"完全不缓存\"。它要求浏览器用缓存前**必须先向服务器验证**资源有没有过期，验证通过（比如靠 ETag、Last-Modified 判断没变化）还是可以用本地副本的 [3][4]。也有资料说它\"不建议使用本地缓存，但仍然会缓存到本地\" [5]。\n\n**no-store**：这个才是真正的\"不缓存\"，浏览器不会把资源存下来，每次都要重新下载 [3]，资料形容它是\"完全不缓存，安全性最高\" [4]，客户端不保留任何数据 [5]。\n\n简单对比一下：\n\n| 维度 | no-cache | no-store |\n|---|---|---|\n| 是否落盘缓存 | 会缓存到本地 [5] | 完全不缓存 [3][5] |\n| 使用前是否验证 | 必须向服务器验证 [3][4] | 无缓存可用，直接重新下载 [3] |\n| 典型场景 | 需要频繁验证的 HTML [4] | 敏感数据，如支付页面 [4] |\n\n一句话概括就是：**no-cache 是\"可以存，但用之前要问服务器\"；no-store 是\"根本不许存\"**。\n\n来源的话：\n- [3] 面试官：Cache-Control 等缓存机制一般是前端配置还是后端配置（2025-03-09）\n- [4] HTTP缓存实战：如何用Cache-Control和ETag提升网站性能（2026-02-13）\n- [5] http缓存深入研究，200 from cache or 304 not modified？（2017-02-07）\n\n另外 [1] 是百度知道的提问帖，[2] 是百度云的文章，内容偏泛，没直接展开这两个指令的对比，所以主要依据是 [3][4][5]。你要是想要 MDN 的权威定义，建议直接去 MDN 的 Cache-Control 页面看看，那个措辞才是最准的～",
+      "check_score": 0.45,
+      "check_status": "low",
+      "check_issues": [
+        "用户明确要求查 MDN 对 no-store 与 no-cache 的解释并给出来源，但回复未提供任何 MDN 官方内容或可定位的 MDN 链接/页面，核心交付物缺失",
+        "来源仅为中文技术社区文章，无法满足“MDN 官方解释”这一明确要求",
+        "虽然诚实说明未检索到 MDN，但诚实降级不能替代用户要求的核心答案"
+      ],
+      "actual_skill": "researcher",
+      "injected_tip_ids": [
+        22
+      ]
+    }
+  ],
+  "summary": {
+    "eligible_turns": 8,
+    "by_arm": {
+      "control": {
+        "turns": 4,
+        "pass_turns": 2,
+        "pass_rate": 0.5,
+        "avg_score": 0.7,
+        "avg_first_sec": 4.945
+      },
+      "treatment": {
+        "turns": 4,
+        "pass_turns": 2,
+        "pass_rate": 0.5,
+        "avg_score": 0.675,
+        "avg_first_sec": 4.879
+      }
+    },
+    "by_skill": {
+      "researcher": {
+        "control": {
+          "turns": 4,
+          "pass_turns": 2,
+          "pass_rate": 0.5,
+          "avg_score": 0.7,
+          "avg_first_sec": 4.945
+        },
+        "treatment": {
+          "turns": 4,
+          "pass_turns": 2,
+          "pass_rate": 0.5,
+          "avg_score": 0.675,
+          "avg_first_sec": 4.879
+        }
+      }
+    },
+    "pairs": [
+      {
+        "case_id": "research-cache",
+        "repeat": 1,
+        "score_delta": -0.1,
+        "control_status": "low",
+        "treatment_status": "low"
+      },
+      {
+        "case_id": "research-cache",
+        "repeat": 2,
+        "score_delta": -0.1,
+        "control_status": "low",
+        "treatment_status": "low"
+      },
+      {
+        "case_id": "research-sort",
+        "repeat": 1,
+        "score_delta": 0.1,
+        "control_status": "pass",
+        "treatment_status": "pass"
+      },
+      {
+        "case_id": "research-sort",
+        "repeat": 2,
+        "score_delta": 0.0,
+        "control_status": "pass",
+        "treatment_status": "pass"
+      }
+    ],
+    "invalid_routing": [],
+    "invalid_assignment": []
+  },
+  "caution": "小流量配对结果只用于发现方向，不作为统计显著性或自动晋升依据。"
+}

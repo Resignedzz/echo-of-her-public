@@ -1,0 +1,61 @@
+{
+  "generated_at": "2026-11-21 21:24:18",
+  "window_days": 1,
+  "baseline_by_skill": {
+    "coder": {
+      "turns": 7,
+      "pass_rate": 1.0,
+      "avg_score": 1.0
+    },
+    "researcher": {
+      "turns": 23,
+      "pass_rate": 0.87,
+      "avg_score": 0.867
+    },
+    "writer": {
+      "turns": 5,
+      "pass_rate": 1.0,
+      "avg_score": 0.94
+    }
+  },
+  "tips": [
+    {
+      "id": 21,
+      "skill": "coder",
+      "status": "active",
+      "confidence": 0.95,
+      "evidence_count": 1,
+      "tip": "直接在回复中给出完整、可运行的代码块（含必要输入与输出语句），不要只描述思路或反问是否需要贴代码；如需解释，放在代码之后简要说明。",
+      "injected_turns": 8,
+      "outcome_turns": 7,
+      "pass_rate": 1.0,
+      "avg_score": 1.0
+    },
+    {
+      "id": 22,
+      "skill": "researcher",
+      "status": "active",
+      "confidence": 0.9,
+      "evidence_count": 1,
+      "tip": "检索时优先定位用户指定或对应的官方文档站；回复只使用本轮检索实际返回并核实的官方页面链接和引用编号。若未获取官方来源，应明确说明缺口，不得猜测 URL、页面路径",
+      "injected_turns": 8,
+      "outcome_turns": 8,
+      "pass_rate": 1.0,
+      "avg_score": 0.938
+    },
+    {
+      "id": 23,
+      "skill": "researcher",
+      "status": "active",
+      "confidence": 0.9,
+      "evidence_count": 1,
+      "tip": "关键论断逐一保留本轮参考资料实际提供的引用编号，并在文末给出同轮资料中可定位的页面标题或 URL；不得沿用其他样本的编号，也不要只写“主要依据某官方文档”等无法",
+      "injected_turns": 8,
+      "outcome_turns": 8,
+      "pass_rate": 1.0,
+      "avg_score": 0.938
+    }
+  ],
+  "zero_injection": [],
+  "zero_pass": []
+}

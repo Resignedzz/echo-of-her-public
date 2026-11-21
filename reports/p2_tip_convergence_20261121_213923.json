@@ -1,0 +1,93 @@
+{
+  "generated_at": "2026-11-21 21:39:22",
+  "dry_run": false,
+  "reason": "P2.5 内容收敛：#22 与 #23 都是来源忠实性规则，合并去重；#21 已由纯代码生成约束和最终代码交付链覆盖，且解释位置表述与内部纯代码约束重叠。两轮对照不单独作为退役依据。",
+  "max_injections_per_skill": 3,
+  "operations": [
+    {
+      "type": "merge",
+      "keep_id": 22,
+      "drop_id": 23,
+      "skill": "researcher",
+      "merged_tip": "检索时优先定位用户指定或对应的官方文档站。关键论断只使用本轮检索实际返回的资料及其引用编号，并在文末保留同轮资料的页面标题或 URL；不得沿用其他样本编号、猜测 URL 或把第三方来源冒充官方来源。未获取官方来源时应明确说明缺口。",
+      "merged_situation": "用户要求查证、比较概念，或明确要求官方文档、链接、引用等可核验来源时"
+    },
+    {
+      "type": "retire",
+      "tip_id": 21,
+      "skill": "coder"
+    }
+  ],
+  "before": [
+    {
+      "id": 23,
+      "skill": "researcher",
+      "situation": "用户要求查证、比较概念并给出来源时",
+      "tip": "关键论断逐一保留本轮参考资料实际提供的引用编号，并在文末给出同轮资料中可定位的页面标题或 URL；不得沿用其他样本的编号，也不要只写“主要依据某官方文档”等无法核验的笼统表述。",
+      "confidence": 0.9,
+      "evidence_count": 1,
+      "source_execution_id": 5,
+      "status": "active",
+      "created_at": 1795264228.7586856
+    },
+    {
+      "id": 22,
+      "skill": "researcher",
+      "situation": "用户明确要求提供官方文档、规范原文或权威来源时",
+      "tip": "检索时优先定位用户指定或对应的官方文档站；回复只使用本轮检索实际返回并核实的官方页面链接和引用编号。若未获取官方来源，应明确说明缺口，不得猜测 URL、页面路径或把二手资料冒充官方来源。",
+      "confidence": 0.9,
+      "evidence_count": 1,
+      "source_execution_id": 3,
+      "status": "active",
+      "created_at": 1795264226.2356317
+    },
+    {
+      "id": 21,
+      "skill": "coder",
+      "situation": "用户明确要求“写代码”完成某个可运行任务时",
+      "tip": "直接在回复中给出完整、可运行的代码块（含必要输入与输出语句），不要只描述思路或反问是否需要贴代码；如需解释，放在代码之后简要说明。",
+      "confidence": 0.95,
+      "evidence_count": 1,
+      "source_execution_id": 2,
+      "status": "active",
+      "created_at": 1795264222.7524455
+    }
+  ],
+  "after": [
+    {
+      "id": 23,
+      "skill": "researcher",
+      "situation": "用户要求查证、比较概念并给出来源时",
+      "tip": "关键论断逐一保留本轮参考资料实际提供的引用编号，并在文末给出同轮资料中可定位的页面标题或 URL；不得沿用其他样本的编号，也不要只写“主要依据某官方文档”等无法核验的笼统表述。",
+      "confidence": 0.9,
+      "evidence_count": 1,
+      "source_execution_id": 5,
+      "status": "retired",
+      "created_at": 1795264228.7586856
+    },
+    {
+      "id": 22,
+      "skill": "researcher",
+      "situation": "用户要求查证、比较概念，或明确要求官方文档、链接、引用等可核验来源时",
+      "tip": "检索时优先定位用户指定或对应的官方文档站。关键论断只使用本轮检索实际返回的资料及其引用编号，并在文末保留同轮资料的页面标题或 URL；不得沿用其他样本编号、猜测 URL 或把第三方来源冒充官方来源。未获取官方来源时应明确说明缺口。",
+      "confidence": 0.9,
+      "evidence_count": 2,
+      "source_execution_id": 3,
+      "status": "active",
+      "created_at": 1795264226.2356317
+    },
+    {
+      "id": 21,
+      "skill": "coder",
+      "situation": "用户明确要求“写代码”完成某个可运行任务时",
+      "tip": "直接在回复中给出完整、可运行的代码块（含必要输入与输出语句），不要只描述思路或反问是否需要贴代码；如需解释，放在代码之后简要说明。",
+      "confidence": 0.95,
+      "evidence_count": 1,
+      "source_execution_id": 2,
+      "status": "retired",
+      "created_at": 1795264222.7524455
+    }
+  ],
+  "history_policy": "不修改 review_queue、tip_events 或历史 thought_trace",
+  "caution": "收敛依据为内容重叠与确定性规则覆盖；小样本分数不单独触发退休。"
+}

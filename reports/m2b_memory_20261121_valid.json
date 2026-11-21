@@ -1,0 +1,57 @@
+{
+  "generated_at": "2026-11-21 22:17:45",
+  "strategy_filter": "memory",
+  "evaluated": 3,
+  "causal": 3,
+  "decorative": 0,
+  "causal_rate": 1.0,
+  "controls_stable": 3,
+  "by_strategy": {
+    "memory": {
+      "n": 3,
+      "causal": 3
+    }
+  },
+  "results": [
+    {
+      "turn_id": "6c44d108182f",
+      "sid": "m2b-memory-20261121-f",
+      "strategy": "memory",
+      "signal": "conclusion",
+      "causal": true,
+      "controls_stable": true,
+      "div_mut": 0.909,
+      "div_ctrl": 0.631,
+      "excess": 0.278,
+      "mut_same": false,
+      "latency_s": 10.3
+    },
+    {
+      "turn_id": "02de40043f2a",
+      "sid": "m2b-memory-20261121-e",
+      "strategy": "memory",
+      "signal": "conclusion",
+      "causal": true,
+      "controls_stable": true,
+      "div_mut": 0.796,
+      "div_ctrl": 0.075,
+      "excess": 0.721,
+      "mut_same": false,
+      "latency_s": 7.01
+    },
+    {
+      "turn_id": "d6a2942be5c9",
+      "sid": "m2b-memory-20261121-d",
+      "strategy": "memory",
+      "signal": "conclusion",
+      "causal": true,
+      "controls_stable": true,
+      "div_mut": 0.821,
+      "div_ctrl": 0.257,
+      "excess": 0.564,
+      "mut_same": false,
+      "latency_s": 10.98
+    }
+  ],
+  "caution": "小样本只说明本轮受控重放，不代表自然用户分布或其它学习成分。"
+}

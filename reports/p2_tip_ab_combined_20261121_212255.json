@@ -1,0 +1,432 @@
+{
+  "rounds": [
+    {
+      "report": "p2_tip_ab_20261121_205917.json",
+      "batch": "p2-live-p23-20261121-204651",
+      "summary": {
+        "eligible_turns": 12,
+        "by_arm": {
+          "control": {
+            "turns": 6,
+            "pass_turns": 6,
+            "pass_rate": 1.0,
+            "avg_score": 0.975,
+            "avg_first_sec": 3.694
+          },
+          "treatment": {
+            "turns": 6,
+            "pass_turns": 6,
+            "pass_rate": 1.0,
+            "avg_score": 0.9667,
+            "avg_first_sec": 3.906
+          }
+        },
+        "by_skill": {
+          "coder": {
+            "control": {
+              "turns": 2,
+              "pass_turns": 2,
+              "pass_rate": 1.0,
+              "avg_score": 1.0,
+              "avg_first_sec": 2.296
+            },
+            "treatment": {
+              "turns": 2,
+              "pass_turns": 2,
+              "pass_rate": 1.0,
+              "avg_score": 1.0,
+              "avg_first_sec": 2.508
+            }
+          },
+          "researcher": {
+            "control": {
+              "turns": 4,
+              "pass_turns": 4,
+              "pass_rate": 1.0,
+              "avg_score": 0.9625,
+              "avg_first_sec": 4.392
+            },
+            "treatment": {
+              "turns": 4,
+              "pass_turns": 4,
+              "pass_rate": 1.0,
+              "avg_score": 0.95,
+              "avg_first_sec": 4.604
+            }
+          }
+        },
+        "pairs": [
+          {
+            "case_id": "coder-count",
+            "repeat": 1,
+            "score_delta": 0.0,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "coder-count",
+            "repeat": 2,
+            "score_delta": 0.0,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "research-cache",
+            "repeat": 1,
+            "score_delta": 0.1,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "research-cache",
+            "repeat": 2,
+            "score_delta": -0.05,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "research-sort",
+            "repeat": 1,
+            "score_delta": -0.1,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "research-sort",
+            "repeat": 2,
+            "score_delta": 0.0,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          }
+        ],
+        "invalid_routing": [
+          {
+            "sid": "p2-live-p23-20261121-204651-r1-coder-sorted-treatment",
+            "arm": "treatment",
+            "actual_skill": null
+          },
+          {
+            "sid": "p2-live-p23-20261121-204651-r1-coder-sorted-control",
+            "arm": "control",
+            "actual_skill": null
+          },
+          {
+            "sid": "p2-live-p23-20261121-204651-r2-coder-sorted-control",
+            "arm": "control",
+            "actual_skill": null
+          },
+          {
+            "sid": "p2-live-p23-20261121-204651-r2-coder-sorted-treatment",
+            "arm": "treatment",
+            "actual_skill": null
+          }
+        ],
+        "invalid_assignment": []
+      }
+    },
+    {
+      "report": "p2_tip_ab_20261121_212255.json",
+      "batch": "p2-live-p23-20261121-212018",
+      "summary": {
+        "eligible_turns": 16,
+        "by_arm": {
+          "control": {
+            "turns": 8,
+            "pass_turns": 8,
+            "pass_rate": 1.0,
+            "avg_score": 0.9563,
+            "avg_first_sec": 4.554
+          },
+          "treatment": {
+            "turns": 8,
+            "pass_turns": 8,
+            "pass_rate": 1.0,
+            "avg_score": 0.9625,
+            "avg_first_sec": 3.359
+          }
+        },
+        "by_skill": {
+          "coder": {
+            "control": {
+              "turns": 4,
+              "pass_turns": 4,
+              "pass_rate": 1.0,
+              "avg_score": 1.0,
+              "avg_first_sec": 3.925
+            },
+            "treatment": {
+              "turns": 4,
+              "pass_turns": 4,
+              "pass_rate": 1.0,
+              "avg_score": 1.0,
+              "avg_first_sec": 2.456
+            }
+          },
+          "researcher": {
+            "control": {
+              "turns": 4,
+              "pass_turns": 4,
+              "pass_rate": 1.0,
+              "avg_score": 0.9125,
+              "avg_first_sec": 5.183
+            },
+            "treatment": {
+              "turns": 4,
+              "pass_turns": 4,
+              "pass_rate": 1.0,
+              "avg_score": 0.925,
+              "avg_first_sec": 4.263
+            }
+          }
+        },
+        "pairs": [
+          {
+            "case_id": "coder-count",
+            "repeat": 1,
+            "score_delta": 0.0,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "coder-count",
+            "repeat": 2,
+            "score_delta": 0.0,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "coder-sorted",
+            "repeat": 1,
+            "score_delta": 0.0,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "coder-sorted",
+            "repeat": 2,
+            "score_delta": 0.0,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "research-cache",
+            "repeat": 1,
+            "score_delta": 0.05,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "research-cache",
+            "repeat": 2,
+            "score_delta": 0.05,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "research-sort",
+            "repeat": 1,
+            "score_delta": 0.0,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          },
+          {
+            "case_id": "research-sort",
+            "repeat": 2,
+            "score_delta": -0.05,
+            "control_status": "pass",
+            "treatment_status": "pass"
+          }
+        ],
+        "invalid_routing": [],
+        "invalid_assignment": []
+      }
+    }
+  ],
+  "eligible_turns": 28,
+  "by_arm": {
+    "control": {
+      "turns": 14,
+      "pass_turns": 14,
+      "pass_rate": 1.0,
+      "avg_score": 0.9643,
+      "avg_first_sec": 4.185
+    },
+    "treatment": {
+      "turns": 14,
+      "pass_turns": 14,
+      "pass_rate": 1.0,
+      "avg_score": 0.9643,
+      "avg_first_sec": 3.593
+    }
+  },
+  "by_skill": {
+    "coder": {
+      "control": {
+        "turns": 6,
+        "pass_turns": 6,
+        "pass_rate": 1.0,
+        "avg_score": 1.0,
+        "avg_first_sec": 3.382
+      },
+      "treatment": {
+        "turns": 6,
+        "pass_turns": 6,
+        "pass_rate": 1.0,
+        "avg_score": 1.0,
+        "avg_first_sec": 2.473
+      }
+    },
+    "researcher": {
+      "control": {
+        "turns": 8,
+        "pass_turns": 8,
+        "pass_rate": 1.0,
+        "avg_score": 0.9375,
+        "avg_first_sec": 4.787
+      },
+      "treatment": {
+        "turns": 8,
+        "pass_turns": 8,
+        "pass_rate": 1.0,
+        "avg_score": 0.9375,
+        "avg_first_sec": 4.434
+      }
+    }
+  },
+  "paired_score_delta_avg": 0.0,
+  "pairs": [
+    {
+      "round": "round1",
+      "case_id": "coder-count",
+      "repeat": 1,
+      "score_delta": 0.0,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round1",
+      "case_id": "coder-count",
+      "repeat": 2,
+      "score_delta": 0.0,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round1",
+      "case_id": "research-cache",
+      "repeat": 1,
+      "score_delta": 0.1,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round1",
+      "case_id": "research-cache",
+      "repeat": 2,
+      "score_delta": -0.05,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round1",
+      "case_id": "research-sort",
+      "repeat": 1,
+      "score_delta": -0.1,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round1",
+      "case_id": "research-sort",
+      "repeat": 2,
+      "score_delta": 0.0,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round2",
+      "case_id": "coder-count",
+      "repeat": 1,
+      "score_delta": 0.0,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round2",
+      "case_id": "coder-count",
+      "repeat": 2,
+      "score_delta": 0.0,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round2",
+      "case_id": "coder-sorted",
+      "repeat": 1,
+      "score_delta": 0.0,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round2",
+      "case_id": "coder-sorted",
+      "repeat": 2,
+      "score_delta": 0.0,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round2",
+      "case_id": "research-cache",
+      "repeat": 1,
+      "score_delta": 0.05,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round2",
+      "case_id": "research-cache",
+      "repeat": 2,
+      "score_delta": 0.05,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round2",
+      "case_id": "research-sort",
+      "repeat": 1,
+      "score_delta": 0.0,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    },
+    {
+      "round": "round2",
+      "case_id": "research-sort",
+      "repeat": 2,
+      "score_delta": -0.05,
+      "control_status": "pass",
+      "treatment_status": "pass"
+    }
+  ],
+  "integrity": {
+    "active_tips": 3,
+    "round2_events": {
+      "injected": 12,
+      "outcome": 12
+    },
+    "round2_reflections": 0,
+    "review_counts": [
+      [
+        "low_score_trace",
+        "pending",
+        21
+      ],
+      [
+        "skill_tip",
+        "approved",
+        3
+      ]
+    ]
+  },
+  "conclusion": "两轮共 28 轮有效配对，两组均 14/14 pass，control/treatment 均分均为 0.9643，配对差值均值为 0；未观察到分数增益。第二轮 research-cache 的 URL 交付改善值得保留为定性信号，但 research-sort 的引用问题仍存在。"
+}
