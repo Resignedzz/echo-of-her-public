@@ -3631,6 +3631,32 @@ BodyController.init({
 });
 window.playAction = (name, opts) => BodyController.request(name, opts);
 
+// ═══ P3.4 说话手势：按句子语气在语音开始时对齐 ═══
+// chat.js 在每句音频真正开始播放时调用，触发点就是句子的起点。
+const SPEECH_GESTURE_COOLDOWN = 3.5;   // 两句手势至少隔这么久，避免"手舞足蹈"
+let _lastSpeechGesture = 0;
+
+function _speechGestureFor(text) {
+  const s = String(text || '');
+  if (!s) return null;
+  if (/[?？]/.test(s)) return 'tilt_head';        // 疑问 → 歪头
+  if (/[!！]|哈哈|太好了|真的呀/.test(s)) return 'nod'; // 强调 → 点头
+  if (s.length > 18 && /[，,]/.test(s)) return 'nod';   // 长句换气处
+  return null;
+}
+
+window.onSpeechSentence = (text) => {
+  const name = _speechGestureFor(text);
+  if (!name) return false;
+  const now = performance.now() / 1000;
+  if (now - _lastSpeechGesture < SPEECH_GESTURE_COOLDOWN) return false;
+  // 已有主动动作在播时不打断（说话手势属 speech 层，低于 action）
+  if (BodyController.owner('arms') !== 'base') return false;
+  _lastSpeechGesture = now;
+  BodyController.request(name, { layer: 'speech', priority: 3, source: 'speech' });
+  return true;
+};
+
 // ========== JSON 动作热加载（echo-action/v1） ==========
 // 扫描 /assets/actions/manifest.json，逐个读取、校验、注册
 async function loadActionSpecs() {

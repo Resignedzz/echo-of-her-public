@@ -1277,6 +1277,8 @@ function _playNext(cb,gen){
     if(_lisEndAt){console.log('[E2E] 说完→出声 '+((performance.now()-_lisEndAt)/1000).toFixed(2)+'s');_lisEndAt=0}
     window.setVoiceIntensity(0.8);
     if(window.setTone)window.setTone(_detectTone(sentence));
+    // 说话手势与句子起点对齐（scene.js 提供，内部有冷却与让位判断）
+    if(window.onSpeechSentence)window.onSpeechSentence(sentence);
     // 每句播放开始时启动打断监听
     if(!micOff&&!isLis)startBgListener();
   };
