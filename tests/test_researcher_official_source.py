@@ -80,6 +80,21 @@ def test_build_official_followup_query(query, site):
     assert site in build_official_followup_query(query)
 
 
+def test_official_followup_strips_natural_language():
+    """长句 + site: 会被 Google 忽略站点限定，补查必须只剩技术关键词。"""
+    query = "查一下 MDN 对 HTTP 缓存中 Cache-Control: no-store 与 no-cache 的解释，比较二者区别并给出来源。"
+    assert user_requires_official_source(query) is True
+    assert (
+        build_official_followup_query(query)
+        == "HTTP Cache-Control no-store no-cache site:developer.mozilla.org"
+    )
+
+
+def test_official_followup_strips_call_parentheses():
+    query = "查一下 Python 官方文档中 list.sort() 与 sorted() 的区别，给出官方文档来源。"
+    assert build_official_followup_query(query) == "list.sort sorted site:docs.python.org"
+
+
 def test_execute_merges_official_followup(monkeypatch):
     _run(_run_execute_merges_official_followup(monkeypatch))
 

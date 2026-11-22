@@ -25,9 +25,36 @@ OFFICIAL_SOURCE_KEYWORDS = (
     "官方来源", "官方文档", "官方链接", "官方出处", "官方", "出处", "链接", "引用",
 )
 
+# 查询里点名这些站点时，即使只说"给出来源"也要做官方补查。
+OFFICIAL_SITE_HINTS = (
+    (("mdn", "mozilla"), "developer.mozilla.org"),
+    (("docs.python", "python 官方", "python官方", "python 文档", "python文档"), "docs.python.org"),
+    (("who.int", "世界卫生组织", "世卫"), "who.int"),
+    (("w3c",), "w3.org"),
+    (("react.dev",), "react.dev"),
+    (("nodejs", "node.js 文档"), "nodejs.org"),
+)
+
+# Google 对"长句 + site:"会忽略站点限定，官方补查只能带技术关键词。
+_FOLLOWUP_NOISE = {
+    "mdn", "mozilla", "python", "who", "w3c", "react", "node", "nodejs",
+    "the", "and", "vs", "difference", "differences",
+}
+_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9.+_\-]{1,30}")
+
+
+def _official_domain_for(query: str) -> str | None:
+    lowered = (query or "").lower()
+    for hints, domain in OFFICIAL_SITE_HINTS:
+        if any(h in lowered for h in hints):
+            return domain
+    return None
+
 
 def user_requires_official_source(query: str) -> bool:
-    return any(k in (query or "") for k in OFFICIAL_SOURCE_KEYWORDS)
+    if any(k in (query or "") for k in OFFICIAL_SOURCE_KEYWORDS):
+        return True
+    return _official_domain_for(query) is not None
 
 
 def is_official_result(result) -> bool:
@@ -41,15 +68,34 @@ def has_official_source(results: list) -> bool:
     return any(is_official_result(r) for r in (results or []))
 
 
+def _official_keywords(query: str) -> str:
+    """抽技术关键词：剥掉括号/冒号等标点，去掉品牌名与泛词。"""
+    tokens: list[str] = []
+    lowered_seen: set[str] = set()
+    for raw in _TOKEN_RE.findall(query or ""):
+        token = raw.strip("._-+")
+        low = token.lower()
+        if len(token) < 2 or low in _FOLLOWUP_NOISE or low in lowered_seen:
+            continue
+        lowered_seen.add(low)
+        tokens.append(token)
+    return " ".join(tokens[:6])
+
+
 def build_official_followup_query(query: str) -> str:
     q = (query or "").strip()
-    lowered = q.lower()
-    if any(k in lowered for k in ("python", "list.", "sorted", "generator", "comprehension")):
-        return f"{q} site:docs.python.org"
-    if any(k in lowered for k in ("mdn", "cache", "no-cache", "no-store", "http")):
-        return f"{q} site:developer.mozilla.org"
-    if "who" in lowered or "世界卫生" in q or "世卫" in q:
-        return f"{q} site:who.int"
+    domain = _official_domain_for(q)
+    if domain is None:
+        # 没点名站点时按主题推断（保持原有兜底行为）
+        lowered = q.lower()
+        if any(k in lowered for k in ("list.", "sorted", "generator", "comprehension")):
+            domain = "docs.python.org"
+        elif any(k in lowered for k in ("cache", "no-cache", "no-store", "http")):
+            domain = "developer.mozilla.org"
+        elif "who" in lowered or "世界卫生" in q or "世卫" in q:
+            domain = "who.int"
+    if domain:
+        return f"{_official_keywords(q)} site:{domain}".strip()
     return f"{q} 官方文档 官方来源"
 
 

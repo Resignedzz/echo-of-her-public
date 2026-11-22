@@ -49,6 +49,13 @@ def _wants_fresh(query: str) -> bool:
     return any(w in query for w in _FRESH_WORDS)
 
 
+def _is_google_redirect(link: str) -> bool:
+    """SerpAPI 会把部分结果包成 google.com/goto?url=...，这种链接无法作为来源引用。"""
+    parsed = urllib.parse.urlparse(link or "")
+    host = parsed.netloc.lower()
+    return host.endswith("google.com") and parsed.path.startswith("/goto")
+
+
 def _parse_date(text) -> datetime | None:
     """尽力解析搜索结果里的发布日期；解析不了返回 None"""
     if not text:
@@ -629,6 +636,9 @@ class SerpAPISearch:
                 snippet = item.get("snippet", "")
                 link = item.get("link", "")
                 if not title or not link:
+                    continue
+                # SerpAPI 偶尔返回 google.com/goto 跳转链：既不能引用，也无法判断是否官方域名
+                if _is_google_redirect(link):
                     continue
                 date_str = item.get("date", "")
                 parsed_items.append({

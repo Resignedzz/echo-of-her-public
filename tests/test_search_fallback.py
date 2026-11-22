@@ -16,6 +16,11 @@ def _hit(title, url):
     return st.SearchResult(title=title, snippet="摘要", url=url, source="test")
 
 
+def test_google_redirect_links_are_not_citable_sources():
+    assert st._is_google_redirect("https://www.google.com/goto?url=CAES")
+    assert not st._is_google_redirect("https://developer.mozilla.org/en-US/docs/Web/HTTP")
+
+
 def _patch(monkeypatch, provider, fn):
     monkeypatch.setattr(provider, "search", classmethod(fn))
 
