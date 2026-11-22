@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sqlite3
+from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Optional
@@ -237,7 +238,6 @@ def _parse_pywxdump(file_path: str, target_name: str) -> dict:
             r = dict(row)
             ts = r.get("CreateTime", r.get("timestamp", r.get("time", "")))
             if isinstance(ts, (int, float)) and ts > 0:
-                from datetime import datetime
                 ts = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
             sender = r.get("StrTalker", r.get("sender", r.get("talker", "")))
             content = r.get("StrContent", r.get("content", r.get("msg", "")))
@@ -346,7 +346,6 @@ def _analyze(messages: list, target_name: str, fmt: str) -> dict:
         ts_str = m.get("timestamp", "")
         ts_match = re.match(r"(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})", ts_str)
         if ts_match and prev_ts:
-            from datetime import datetime
             try:
                 cur_dt = datetime(*[int(x) for x in ts_match.groups()])
                 diff = (cur_dt - prev_ts).total_seconds()

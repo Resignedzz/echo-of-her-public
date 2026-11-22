@@ -54,3 +54,32 @@ def test_target_memory_does_not_fall_back_to_other_components():
     system = "人设\n\n【关于你们的关系】\n- 保持礼貌"
 
     assert pick_intervention(system, target="memory") is None
+
+
+PERSONA_SYSTEM = (
+    "你叫沈知夏。以下是你的人格设定，请严格按照这些特征说话。\n"
+    "【说话风格】\n常用语气词：诶、呐\n消息长度：短句连发\n\n"
+    "【情感表达】\n表达爱意：用细节\n\n"
+    "【性格标签】外冷内热、行动派\n\n"
+    "【你了解的关于他的事】\n- 名字: 阿树\n\n"
+    "【你们的记忆】\n- 日常：夜跑\n\n"
+    "说话自然简短（一两句为主），像真实聊天别像AI。你就是沈知夏，不是AI助手。"
+)
+
+
+def test_target_persona_removes_persona_but_keeps_memory_and_tail():
+    new_system, strategy = pick_intervention(PERSONA_SYSTEM, target="persona")
+
+    assert strategy == "persona"
+    assert "以下是你的人格设定" not in new_system
+    assert "常用语气词" not in new_system
+    assert "外冷内热" not in new_system
+    assert "【你了解的关于他的事】" in new_system
+    assert "【你们的记忆】" in new_system
+    assert "说话自然简短" in new_system
+
+
+def test_target_persona_does_not_fall_back_to_relationship():
+    system = "人设\n\n【关于你们的关系】\n- 保持礼貌"
+
+    assert pick_intervention(system, target="persona") is None

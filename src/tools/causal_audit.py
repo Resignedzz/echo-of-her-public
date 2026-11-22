@@ -29,13 +29,16 @@ REF_MARK = "### 参考资料"
 PREF_MARK = "根据用户偏好调整你的回答风格"
 REL_MARK = "【关于你们的关系】"
 MEMORY_MARK = "你记得："
+PERSONA_MARK = "以下是你的人格设定"
+PERSONA_ENDS = ("\n\n【你了解的关于他的事】", "\n\n【你们的记忆】", "\n\n说话自然简短")
 TARGET_MARKS = {
     "reference": REF_MARK,
     "relationship": REL_MARK,
     "preference": PREF_MARK,
     "memory": MEMORY_MARK,
+    "persona": PERSONA_MARK,
 }
-CONCLUSION_STRATEGIES = {"reference", "memory"}
+CONCLUSION_STRATEGIES = {"reference", "memory", "persona"}
 STYLE_EXCESS_GATE = 0.10
 
 
@@ -49,6 +52,16 @@ def _cut_section(system: str, mark: str) -> str:
     return (system[:start] + tail[end + 2:]).rstrip() + "\n"
 
 
+def _cut_persona(system: str) -> str:
+    """删除导入人格档案整段（说话风格/情感表达/性格标签），保留记忆与尾部约束。"""
+    start = system.index(PERSONA_MARK)
+    line_start = system.rfind("\n", 0, start) + 1
+    ends = [system.find(e, start) for e in PERSONA_ENDS]
+    ends = [e for e in ends if e != -1]
+    end = min(ends) if ends else len(system)
+    return (system[:line_start].rstrip() + system[end:]).rstrip() + "\n"
+
+
 def pick_intervention(system: str, prefer: str | None = None, target: str | None = None):
     """按指定成分或默认优先级选一处干预；目标不存在时不回退到其它成分。"""
     if target:
@@ -58,6 +71,8 @@ def pick_intervention(system: str, prefer: str | None = None, target: str | None
         if target == "reference":
             head = system[: system.index(REF_MARK)]
             return head.rstrip() + "\n\n（本轮没有参考资料）\n", target
+        if target == "persona":
+            return _cut_persona(system), target
         return _cut_section(system, mark), target
 
     if REF_MARK in system:
@@ -273,7 +288,10 @@ def main():
                 continue
             if item:
                 results.append(item)
-                mark = "因果" if item["causal"] else "装饰"
+                if item["strategy"] in CONCLUSION_STRATEGIES and not item["controls_stable"]:
+                    mark = "对照不稳"
+                else:
+                    mark = "因果" if item["causal"] else "装饰"
                 print(
                     f"[{index}/{len(futures)}] {item['turn_id']} {item['strategy']} "
                     f"{mark} excess={item['excess']} {item['latency_s']}s",

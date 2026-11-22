@@ -176,6 +176,7 @@ def extract_relationship_memory(parse_result: dict) -> list[dict]:
     result = llm.chat_once(
         [{"role": "user", "content": prompt}],
         temperature=0.1,
+        max_tokens=2000,
     )
 
     return _parse_memory_json(result)
@@ -212,6 +213,7 @@ def extract_persona(parse_result: dict) -> dict:
     result = llm.chat_once(
         [{"role": "user", "content": prompt}],
         temperature=0.1,
+        max_tokens=2000,
     )
 
     return _parse_persona_json(result)
