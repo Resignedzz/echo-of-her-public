@@ -10,7 +10,7 @@ import re
 from urllib.parse import urlparse
 
 from ..base_skill import Skill, SkillContext, SkillResult
-from ..search_tools import SearchResponse, SearchResult, web_search, _wants_fresh
+from ..search_tools import SearchResponse, SearchResult, web_search, _wants_fresh, SerpAPISearch
 from ... import llm
 
 log = logging.getLogger(__name__)
@@ -41,6 +41,14 @@ _FOLLOWUP_NOISE = {
     "the", "and", "vs", "difference", "differences",
 }
 _TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9.+_\-]{1,30}")
+
+# 中文提问里的提问用语，抽关键词时应当剥掉
+_FOLLOWUP_CN_NOISE = (
+    "查一下", "查查", "对比一下", "比较一下", "对比", "比较", "帮我", "给我",
+    "请", "官方文档", "官方来源", "官方链接", "官方", "文档", "来源", "出处",
+    "链接", "引用", "重点说明", "说明", "给出", "的区别", "区别", "差异", "一下",
+    "里的", "中的", "里面",
+)
 
 
 def _official_domain_for(query: str) -> str | None:
@@ -82,6 +90,15 @@ def _official_keywords(query: str) -> str:
     return " ".join(tokens[:6])
 
 
+def _cn_fallback_keywords(query: str) -> str:
+    """纯中文提问的兜底：保留品牌名作主题锚点，去掉提问用语。"""
+    text = query or ""
+    for noise in _FOLLOWUP_CN_NOISE:
+        text = text.replace(noise, " ")
+    text = re.sub(r"[^\w\u4e00-\u9fff]+", " ", text)
+    return " ".join(text.split())[:40].strip()
+
+
 def build_official_followup_query(query: str) -> str:
     q = (query or "").strip()
     domain = _official_domain_for(q)
@@ -95,7 +112,9 @@ def build_official_followup_query(query: str) -> str:
         elif "who" in lowered or "世界卫生" in q or "世卫" in q:
             domain = "who.int"
     if domain:
-        return f"{_official_keywords(q)} site:{domain}".strip()
+        # 纯中文提问没有 ASCII 关键词，只给 site: 会退化成站点首页列表
+        keywords = _official_keywords(q) or _cn_fallback_keywords(q)
+        return f"{keywords} site:{domain}".strip()
     return f"{q} 官方文档 官方来源"
 
 
@@ -202,8 +221,19 @@ class ResearcherSkill(Skill):
             ctx.extra["official_lookup_done"] = True
             followup = SearchResponse(query=query, source="official-followup")
             try:
+                # 维基百科提供不了官方页面；带上它只会白等一次超时
+                base_sources = search_sources
+                if base_sources is None:
+                    base_sources = (
+                        ["serpapi", "local_kb", "wikipedia"]
+                        if SerpAPISearch.is_available()
+                        else ["local_kb", "wikipedia"]
+                    )
+                official_sources = [s for s in base_sources if s != "wikipedia"]
                 followup = await web_search(
-                    build_official_followup_query(query), limit=3, sources=search_sources
+                    build_official_followup_query(query),
+                    limit=3,
+                    sources=official_sources or None,
                 )
             except Exception as e:
                 log.warning(f"官方来源补查失败（{query}）: {e}")

@@ -227,7 +227,55 @@ async def _run_synthesize_keeps_official_source_url():
     assert "blog.example.com" not in answer
 
 
+def test_official_followup_keeps_chinese_topic_keywords():
+    """纯中文提问没有 ASCII 关键词，补查不能退化成只有 site: 的站点首页列表。"""
+    query = "对比一下 Python 官方文档里的生成器表达式与列表推导式，重点说明内存和求值方式差异，给出官方来源。"
+    out = build_official_followup_query(query)
+    assert out.endswith("site:docs.python.org")
+    assert out != "site:docs.python.org"
+    assert "生成器表达式" in out
+    assert "列表推导式" in out
+
+
+def test_official_followup_skips_wikipedia(monkeypatch):
+    _run(_run_official_followup_skips_wikipedia(monkeypatch))
+
+
+async def _run_official_followup_skips_wikipedia(monkeypatch):
+    seen = {}
+
+    async def fake_search(query, limit=5, sources=None, **kwargs):
+        if "site:docs.python.org" in query:
+            seen["followup_sources"] = sources
+            return SearchResponse(
+                query=query,
+                results=[_result("https://docs.python.org/3/tutorial/datastructures.html")],
+                source="serpapi",
+            )
+        return SearchResponse(
+            query=query,
+            results=[_result("https://blog.example.com/sort")],
+            source="serpapi",
+        )
+
+    monkeypatch.setattr(researcher_module, "web_search", fake_search)
+    skill = _make_skill()
+    skill._synthesize_answer = _async_return("回答")
+
+    ctx = SkillContext(user_input="list.sort 和 sorted 区别，给出官方来源", extra={})
+    await skill._execute(
+        ctx,
+        query="list.sort 和 sorted 区别，给出官方来源",
+        depth="brief",
+        search_sources=["serpapi", "wikipedia"],
+    )
+
+    assert seen["followup_sources"] == ["serpapi"]
+
+
 def _async_return(value):
     async def _inner(*args, **kwargs):
         return value
     return _inner
+
+
