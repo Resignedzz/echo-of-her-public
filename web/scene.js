@@ -1035,12 +1035,23 @@ function animate() {
     if (bones.spine) bones.spine.rotation.x += breathe;
     if (bones.chest) bones.chest.rotation.x += breathe * 0.8;
 
-    // Head subtle sway + 互动式头部反应
+    // Head subtle sway + 注视跟随 + 互动式头部反应
+    // 注意：本段的 dt 要自己从 _prevT 推，不能引用后面才声明的 dt（TDZ）
+    const gazeDt = Math.min(Math.max(t - _prevT, 0), 0.1);
+    const gaze = _gazeUpdate(gazeDt);
+    const headOwner = window.BodyController ? BodyController.owner('head') : 'reflex';
+    const gazeAllowed = headOwner !== 'action' && headOwner !== 'interaction';
     if (bones.head) {
       let headY = Math.sin(t * 0.5) * 0.06;
       let headZ = Math.sin(t * 0.7) * 0.02;
       let headX = vI * Math.sin(t * 8) * 0.04;
-      
+
+      // 注视叠加：头部滞后跟随指针，动作/摄像头占用时让位
+      if (gazeAllowed) {
+        headY += gaze.yaw;
+        headX += gaze.pitch;
+      }
+
       // 互动模式（开启摄像头时）：不是镜像，是"她的反应"
       if (_faceCamEnabled && _faceCamActive) {
         // _finalHead 是最终计算好的头部姿态
@@ -1058,7 +1069,7 @@ function animate() {
         // 颈部分担一小部分（更自然）
         bones.neck.rotation.y = _finalHead.yaw * 0.2;
       } else {
-        bones.neck.rotation.y = Math.sin(t * 0.5) * 0.03;
+        bones.neck.rotation.y = Math.sin(t * 0.5) * 0.03 + (gazeAllowed ? gaze.yaw * 0.25 : 0);
       }
     }
 
@@ -1073,9 +1084,15 @@ function animate() {
       ExpressionSystem.setMorph('jawOpen', vI > 0.2 ? Math.min(0.5, vI * 0.4) * (0.6 + 0.4 * Math.sin(t * 11)) : 0);
     }
 
-    // Eye subtle movement
-    if (bones.leftEye) bones.leftEye.rotation.y = Math.sin(t * 0.3) * 0.05;
-    if (bones.rightEye) bones.rightEye.rotation.y = Math.sin(t * 0.3 + 0.5) * 0.05;
+    // Eye gaze：眼球先于头部看向指针，保留一点不同步让眼神更活
+    if (bones.leftEye) {
+      bones.leftEye.rotation.y = gaze.eyeYaw + Math.sin(t * 0.3) * 0.01;
+      bones.leftEye.rotation.x = gaze.eyePitch;
+    }
+    if (bones.rightEye) {
+      bones.rightEye.rotation.y = gaze.eyeYaw + Math.sin(t * 0.3 + 0.5) * 0.01;
+      bones.rightEye.rotation.x = gaze.eyePitch;
+    }
 
     // Auto-blink for VRM
     if (currentVRM && currentVRM.expressionManager) {
@@ -1130,10 +1147,7 @@ function animate() {
   // ── 各系统更新 ──
   const dt = t - _prevT; _prevT = t;
   if (model && !placeholder) {
-    PoseSystem.apply(t);
-    AnimationPresets.update(t);
-    AnimationPresets.updateOutTransition(t);
-    IdleActions.update(t);         // 待机随机小动作
+    BodyController.update(t);      // 姿态 → 预设动作 → 待机，统一由分层仲裁推进
     // VRM 模型用自己的 expressionManager，跳过旧的 ExpressionSystem
     if (!currentVRM) {
       ExpressionSystem.update(t, dt);
@@ -1410,6 +1424,79 @@ let _faceCamConfidence = 0;
 let _faceCamEnabled = false;
 let _faceCamIntensity = 0.9; // 整体互动强度
 let _faceCamCallbacksRegistered = false; // 回调是否已注册
+
+// ═══ P3.2 注视跟随：指针 → 眼球 + 头部双弹簧 ═══
+// 目标来自指针位置（NDC），带死区；眼球先动、头部滞后跟随，
+// 头部被动作/摄像头占用时让位（BodyController.owner 判断）。
+const GAZE_DEAD_ZONE = 0.08;   // 指针中心死区，避免盯着屏幕中间时抖
+const GAZE_MAX_YAW = 0.30;     // 头部左右上限（弧度，约 17°）
+const GAZE_MAX_PITCH = 0.18;   // 头部俯仰上限
+const EYE_MAX_YAW = 0.22;      // 眼球额外转动上限
+const EYE_MAX_PITCH = 0.14;
+const GAZE_HEAD_RATE = 4.5;    // 头部弹簧速度（越大越快）
+const GAZE_EYE_RATE = 9.0;     // 眼球比头部快一倍，形成“先看过去”的层次
+
+const _gaze = {
+  enabled: true,
+  px: 0, py: 0,          // 指针 NDC（-1..1）
+  yaw: 0, pitch: 0,      // 头部当前角度
+  eyeYaw: 0, eyePitch: 0, // 眼球当前角度
+};
+
+function _gazeDeadZone(v) {
+  const a = Math.abs(v);
+  if (a < GAZE_DEAD_ZONE) return 0;
+  return Math.sign(v) * (a - GAZE_DEAD_ZONE) / (1 - GAZE_DEAD_ZONE);
+}
+
+function _gazeApproach(cur, target, rate, dt) {
+  // 指数收敛，帧率无关；dt 大时不会过冲
+  const k = 1 - Math.exp(-rate * Math.max(dt, 0));
+  return cur + (target - cur) * k;
+}
+
+/** 每帧推进注视弹簧，返回本帧应叠加到头部/眼球的偏移 */
+function _gazeUpdate(dt) {
+  if (!_gaze.enabled) {
+    _gaze.yaw = _gazeApproach(_gaze.yaw, 0, GAZE_HEAD_RATE, dt);
+    _gaze.pitch = _gazeApproach(_gaze.pitch, 0, GAZE_HEAD_RATE, dt);
+    _gaze.eyeYaw = _gazeApproach(_gaze.eyeYaw, 0, GAZE_EYE_RATE, dt);
+    _gaze.eyePitch = _gazeApproach(_gaze.eyePitch, 0, GAZE_EYE_RATE, dt);
+    return _gaze;
+  }
+  const x = _gazeDeadZone(_gaze.px);
+  const y = _gazeDeadZone(_gaze.py);
+  // 指针向右 → 头转向 +X（屏幕右）；指针向上 → 抬头（pitch 取负）
+  const targetYaw = x * GAZE_MAX_YAW;
+  const targetPitch = -y * GAZE_MAX_PITCH;
+  _gaze.yaw = _gazeApproach(_gaze.yaw, targetYaw, GAZE_HEAD_RATE, dt);
+  _gaze.pitch = _gazeApproach(_gaze.pitch, targetPitch, GAZE_HEAD_RATE, dt);
+  _gaze.eyeYaw = _gazeApproach(_gaze.eyeYaw, x * EYE_MAX_YAW, GAZE_EYE_RATE, dt);
+  _gaze.eyePitch = _gazeApproach(_gaze.eyePitch, -y * EYE_MAX_PITCH, GAZE_EYE_RATE, dt);
+  return _gaze;
+}
+
+window.addEventListener('pointermove', (e) => {
+  _gaze.px = (e.clientX / window.innerWidth) * 2 - 1;
+  _gaze.py = -((e.clientY / window.innerHeight) * 2 - 1);
+});
+// 指针离开窗口时回到正视，避免她一直斜眼看空气
+document.addEventListener('mouseleave', () => { _gaze.px = 0; _gaze.py = 0; });
+window.addEventListener('blur', () => { _gaze.px = 0; _gaze.py = 0; });
+
+window.GazeController = {
+  get enabled() { return _gaze.enabled; },
+  setEnabled(v) { _gaze.enabled = !!v; },
+  stats() {
+    return {
+      enabled: _gaze.enabled,
+      pointer: { x: +_gaze.px.toFixed(3), y: +_gaze.py.toFixed(3) },
+      head: { yaw: +_gaze.yaw.toFixed(3), pitch: +_gaze.pitch.toFixed(3) },
+      eye: { yaw: +_gaze.eyeYaw.toFixed(3), pitch: +_gaze.eyePitch.toFixed(3) },
+      owner: window.BodyController ? BodyController.owner('head') : 'unknown',
+    };
+  },
+};
 
 // ── 检测输入（原始数据） ──
 let _detectedEmotions = {
@@ -3519,7 +3606,30 @@ const AnimationPresets = (() => {
     hasAction: name => !!actions[name],
   };
 })();
-window.playAction = (name, opts) => AnimationPresets.play(name, opts);
+// ═══ 具身控制：分层仲裁入口（P3.1）═══
+// 旧的 window.playAction / echoActions.play / 双击互动都从这里进入，
+// 每帧的身体推进也只保留 BodyController.update 一个入口。
+BodyController.init({
+  update(t) {
+    PoseSystem.apply(t);
+    AnimationPresets.update(t);
+    AnimationPresets.updateOutTransition(t);
+    IdleActions.update(t);         // 待机随机小动作
+  },
+  request(name, opts) {
+    return AnimationPresets.play(name, opts);
+  },
+  owners: {
+    // 头部目前由“动作 > 摄像头交互 > 呼吸微摆”决定，供注视层（3.2）接管时查询
+    head: () => {
+      if (_faceCamEnabled && _faceCamActive) return 'interaction';
+      return AnimationPresets._currentName ? 'action' : 'reflex';
+    },
+    arms: () => (AnimationPresets._currentName ? 'action' : 'base'),
+    mouth: () => (vI > 0.12 ? 'speech' : 'base'),
+  },
+});
+window.playAction = (name, opts) => BodyController.request(name, opts);
 
 // ========== JSON 动作热加载（echo-action/v1） ==========
 // 扫描 /assets/actions/manifest.json，逐个读取、校验、注册
@@ -3569,7 +3679,7 @@ window.echoActions = {
   register: (spec, opts) => AnimationPresets.registerAction(spec, opts),
   unregister: name => AnimationPresets.unregisterAction(name),
   list: () => AnimationPresets.listActions(),
-  play: (name, opts) => AnimationPresets.play(name, opts),
+  play: (name, opts) => BodyController.request(name, Object.assign({ layer: 'interaction', source: 'echo-action' }, opts)),
   // 保存到后端 + 本地热注册（磁盘为权威，注册覆盖本地同名）
   async install(spec, opts = {}) {
     const res = await fetch('/api/actions', {
@@ -4138,7 +4248,7 @@ ren.domElement.addEventListener('dblclick', () => {
   // Only on double-click (single click = orbit rotate)
   const actions = ['wave', 'nod', 'shake', 'clap'];
   const pick = actions[Math.floor(Math.random() * actions.length)];
-  AnimationPresets.play(pick);
+  BodyController.request(pick, { layer: 'interaction', source: 'click' });
 });
 
 // Click nameplate to show the character's display name
