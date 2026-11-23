@@ -12,6 +12,7 @@ import time
 
 from . import db
 from . import llm
+from .skills.skill_reflector import is_production_session
 
 log = logging.getLogger(__name__)
 
@@ -248,6 +249,9 @@ class LearningScheduler:
 
     def _persona_experience_drive(self, sid: str):
         """Consolidator 统计记忆分布，让人格变化由"聊了什么"驱动（persona.shift 权限分流）"""
+        # 验收批次（replay-/m2-/m2b-/p2-live-）的记忆是受控造数，不能驱真实人格
+        if not is_production_session(sid):
+            return
         stats = db.facts_stats(sid)
         total = stats.get("total") or 0
         if total < self.PERSONA_DRIVE_MIN_FACTS:

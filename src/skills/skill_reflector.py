@@ -14,12 +14,17 @@ from ..llm import reflect_execution
 log = logging.getLogger(__name__)
 
 # 测试/验收批次不参与复盘：避免脚本对话继续生成 tip 污染技能 prompt
-TEST_SID_PREFIXES = ("replay-", "m2-", "p2-live-")
+TEST_SID_PREFIXES = ("replay-", "m2-", "m2b-", "p2-live-")
+
+
+def is_production_session(sid: str) -> bool:
+    """真实用户会话；replay / m2 / m2b / p2-live 等验收批次返回 False。"""
+    return not (sid or "").strip().startswith(TEST_SID_PREFIXES)
 
 
 def should_reflect(sid: str) -> bool:
-    """真实用户会话才复盘；replay / m2 / p2-live 等验收批次直接跳过。"""
-    return not (sid or "").strip().startswith(TEST_SID_PREFIXES)
+    """真实用户会话才复盘；验收批次直接跳过。"""
+    return is_production_session(sid)
 
 
 def reflect_after_execution(skill_name: str, success: bool, confidence: float,
