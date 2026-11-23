@@ -1200,6 +1200,17 @@ def skill_tips_set_status(tip_id, status):
     conn.close()
 
 
+def skill_tips_demote(tip_id, confidence):
+    """自动降级：回到 draft 并下调置信度（不删除、可人工恢复 active）。"""
+    conn = get_db()
+    conn.execute(
+        "UPDATE skill_tips SET status='draft', confidence=? WHERE id=?",
+        (confidence, tip_id),
+    )
+    conn.commit()
+    conn.close()
+
+
 def skill_tips_get(tip_id):
     conn = get_db()
     row = conn.execute("SELECT * FROM skill_tips WHERE id=?", (tip_id,)).fetchone()
@@ -1262,6 +1273,50 @@ def tip_events_turn(turn_id):
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def tip_events_latest_injected_turn(sid, skill, within=1800):
+    """同 sid+skill 最近一次注入的 turn_id（把否定/重问归因到具体轮次）。"""
+    conn = get_db()
+    row = conn.execute(
+        "SELECT turn_id FROM tip_events WHERE sid=? AND skill=? AND event='injected' "
+        "AND created_at>=? ORDER BY created_at DESC, id DESC LIMIT 1",
+        (sid or "", skill, time.time() - within),
+    ).fetchone()
+    conn.close()
+    return row["turn_id"] if row else None
+
+
+def tip_health_stats(production_only=True):
+    """按 tip 聚合真实使用证据：注入次数、结果事件次数、失败次数、平均分。
+
+    production_only=True 时排除 replay-/m2-/m2b-/p2-live- 等测试会话，
+    避免小样本 A/B 重放的分数被当成真实使用证据。
+    """
+    from .skills.skill_reflector import is_production_session  # 延迟导入避免循环依赖
+
+    conn = get_db()
+    rows = conn.execute("SELECT sid, tip_id, event, score FROM tip_events").fetchall()
+    conn.close()
+    stats = {}
+    for r in rows:
+        if production_only and not is_production_session(r["sid"] or ""):
+            continue
+        s = stats.setdefault(
+            r["tip_id"], {"injected": 0, "outcomes": 0, "failures": 0, "score_sum": 0.0},
+        )
+        if r["event"] == "injected":
+            s["injected"] += 1
+        elif r["event"] == "outcome":
+            s["outcomes"] += 1
+            score = r["score"] if r["score"] is not None else 0.0
+            s["score_sum"] += score
+            if score <= 0.2:
+                s["failures"] += 1
+    for s in stats.values():
+        s["avg_score"] = s["score_sum"] / s["outcomes"] if s["outcomes"] else None
+        del s["score_sum"]
+    return stats
 
 
 # ─── Autonomy Grants（学习系统 P2） ────────────────────

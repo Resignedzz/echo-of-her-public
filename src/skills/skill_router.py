@@ -163,6 +163,16 @@ def _skill_catalog() -> str:
     return "\n".join(lines) or "（当前没有可用技能）"
 
 
+def _record_tip_failure(sid: str, skill: str, detail: str) -> None:
+    """把失败归因到最近一轮实际注入的 tip（真实使用证据，供自动降级）。"""
+    try:
+        turn = db.tip_events_latest_injected_turn(sid, skill)
+        if turn:
+            db.tip_events_save_outcome(turn, 0.0, detail)
+    except Exception as e:
+        log.warning(f"[router] tip 失败事件写入失败（已忽略）: {e}")
+
+
 def mark_rejection(sid: str, message: str) -> None:
     """用户否定上一轮技能产出时，补一条失败留痕（用于成功率归因）。"""
     if not any(c in (message or "") for c in REJECT_CUES):
@@ -178,6 +188,7 @@ def mark_rejection(sid: str, message: str) -> None:
                 sid, "route", "fail", skill,
                 f"用户否定上一轮 {skill} 的结果", 0,
             )
+            _record_tip_failure(sid, skill, "用户否定上一轮结果")
             log.info(f"[router] 上一轮 {skill} 被否定，已记失败")
             return
     except Exception as e:
@@ -254,6 +265,7 @@ def mark_reask(sid: str, message: str) -> None:
             sid, "route", "fail", skill,
             f"用户重问（相似度 {score:.2f}），归因上一轮 {skill}", 0,
         )
+        _record_tip_failure(sid, skill, f"用户重问（相似度 {score:.2f}）")
         log.info(f"[router] 用户重问，上一轮 {skill} 已记失败（相似度 {score:.2f}）")
     except Exception as e:
         log.warning(f"[router] 重问归因失败（已忽略）: {e}")

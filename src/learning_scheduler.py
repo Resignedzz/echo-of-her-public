@@ -26,6 +26,39 @@ ASK_COOLDOWN_HOURS = 6     # 主动提问冷却：问过一次后 6 小时内不
 AUTONOMOUS_INTERVAL = 43200   # 自主学习规划间隔：12 小时跑一次
 AUTONOMOUS_MAX_TASKS = 3      # 每次自主规划最多生成的学习任务
 AUTONOMOUS_FACTS_LIMIT = 40   # 喂给 LLM 的 facts 上限
+TIP_DEMOTE_INTERVAL = 21600   # 每 6 小时评估一次坏 tip
+TIP_DEMOTE_MIN_INJECTIONS = 5 # 至少真实注入 5 次才评估
+TIP_DEMOTE_MIN_OUTCOMES = 3   # 至少 3 次真实结果事件
+TIP_DEMOTE_MAX_AVG = 0.2      # 平均分不超过 0.2 视为持续失败
+
+
+def demote_bad_tips():
+    """真实使用中持续失败的 active tip 自动降为 draft（不退休、可人工恢复）。
+
+    只依据真实对话里"注入后被用户否定/重问"的 outcome 事件，
+    不读取任何小样本 A/B 分数，也不修改 tip_events 与历史留痕。
+    """
+    stats = db.tip_health_stats()
+    demoted = []
+    for row in db.skill_tips_list(status="active", limit=1000):
+        s = stats.get(row["id"])
+        if not s:
+            continue
+        if s["injected"] < TIP_DEMOTE_MIN_INJECTIONS or s["outcomes"] < TIP_DEMOTE_MIN_OUTCOMES:
+            continue
+        if (s["avg_score"] or 0) > TIP_DEMOTE_MAX_AVG:
+            continue
+        new_conf = max(0.1, (row["confidence"] or 0.5) - 0.2)
+        db.skill_tips_demote(row["id"], new_conf)
+        db.learning_journal_save(
+            None, "converge", "skill.tips", row["skill"],
+            f"tip #{row['id']} 自动降级为 draft：真实注入 {s['injected']} 次，"
+            f"结果 {s['outcomes']} 次，平均 {s['avg_score']:.2f}；可人工恢复 active",
+            0,
+        )
+        demoted.append(row["id"])
+        log.info(f"[learning] tip #{row['id']} 自动降级（avg={s['avg_score']:.2f}）")
+    return demoted
 
 # 自主规划 prompt：让她扫一眼"我对这个用户了解多少、还有什么不知道/矛盾"，决定该查什么
 AUTONOMY_PLAN_PROMPT = """你是她的学习规划师。下面是她对某个用户目前记住的事（facts），
@@ -101,6 +134,17 @@ class LearningScheduler:
         if now - last_auto >= AUTONOMOUS_INTERVAL:
             db.profile_set("learning.last_autonomous", str(now))
             asyncio.create_task(self._plan_autonomous_safe())
+        # M3：坏 tip 自动降级——6 小时一次，只看真实使用证据
+        last_demote = float(db.profile_get("learning.last_tip_demote", 0) or 0)
+        if now - last_demote >= TIP_DEMOTE_INTERVAL:
+            db.profile_set("learning.last_tip_demote", str(now))
+            asyncio.create_task(self._tip_demote_safe())
+
+    async def _tip_demote_safe(self):
+        try:
+            await llm.run_background(demote_bad_tips)
+        except Exception as e:
+            log.warning(f"[learning] tip demote failed: {e}")
 
     # ─── Distiller ────────────────────────────────────
 
