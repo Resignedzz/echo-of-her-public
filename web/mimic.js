@@ -157,7 +157,8 @@
     _gestureSamples = [];
     if (!window.playAction) return;
     console.log('[Gesture] 识别到 ' + name + ' → 她做出对应动作');
-    window.playAction(name, { priority: 3, source: 'gesture' });
+    // P3.5：摄像头手势属于用户交互，走最高层，可抢占她自己的对话动作
+    window.playAction(name, { layer: 'interaction', priority: 5, source: 'gesture' });
   }
 
   function _detectGesture(lm) {

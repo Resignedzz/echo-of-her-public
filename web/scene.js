@@ -1875,7 +1875,7 @@ function _triggerShyLookAway() {
 function _triggerHeadShakeAck() {
   _interactCooldown = 1.5 + Math.random();
   _interactTimer = 1.2;
-  playAction?.('shake');
+  playAction?.('shake', { layer: 'interaction', source: 'face-cam' });
   _interactState = 'reacting';
   _detectedEmotions.sad = Math.max(_detectedEmotions.sad, 0.2); // 略带困惑
 }
@@ -1884,7 +1884,7 @@ function _triggerHeadShakeAck() {
 function _triggerMouthSpeaking() {
   _interactCooldown = 2.0 + Math.random();
   _interactTimer = 1.5;
-  playAction?.('think');
+  playAction?.('think', { layer: 'interaction', source: 'face-cam' });
   _interactState = 'curious';
   _detectedEmotions.happy = Math.max(_detectedEmotions.happy, 0.3);
 }
@@ -1893,7 +1893,7 @@ function _triggerMouthSpeaking() {
 function _triggerHappyClap() {
   _interactCooldown = 2.5 + Math.random();
   _interactTimer = 2.0;
-  playAction?.('clap');
+  playAction?.('clap', { layer: 'interaction', source: 'face-cam' });
   _interactState = 'happy_ack';
   _detectedEmotions.happy = Math.max(_detectedEmotions.happy, 0.8);
 }
@@ -2576,6 +2576,9 @@ function _updateCollisionOffset() {
       s.offset.z *= (1 - relax);
       if (Math.abs(s.offset.z) < 0.001) s.offset.z = 0;
     }
+
+    // P3.3 本体感觉：把自碰撞结果回传给状态层（只记录，姿态修正仍由本函数负责）
+    if (window.Proprioception) window.Proprioception.reportCollision(s.side, debugHits);
   }
 }
 
@@ -3612,13 +3615,16 @@ const AnimationPresets = (() => {
 BodyController.init({
   update(t) {
     PoseSystem.apply(t);
+    if (window.Proprioception) window.Proprioception.applyIntent(t);  // P3.3 高层姿态意图
     AnimationPresets.update(t);
     AnimationPresets.updateOutTransition(t);
     IdleActions.update(t);         // 待机随机小动作
+    if (window.Proprioception) window.Proprioception.tick(t);         // P3.3 限位 + 100ms 状态采样
   },
   request(name, opts) {
     return AnimationPresets.play(name, opts);
   },
+  current: () => AnimationPresets._currentName,   // P3.5 抢占/释放判定用
   owners: {
     // 头部目前由“动作 > 摄像头交互 > 呼吸微摆”决定，供注视层（3.2）接管时查询
     head: () => {
@@ -3630,6 +3636,13 @@ BodyController.init({
   },
 });
 window.playAction = (name, opts) => BodyController.request(name, opts);
+
+// ═══ 本体感觉（P3.3）：关节限位、姿态意图、状态回传 ═══
+// bones 会在模型加载时被整体重建，所以传 getter 而不是快照
+if (window.Proprioception) {
+  window.Proprioception.init({ getBones: () => bones });
+  console.log('[Proprioception] ready — stats() 可查询关节角/手部坐标/碰撞状态');
+}
 
 // ═══ P3.4 说话手势：按句子语气在语音开始时对齐 ═══
 // chat.js 在每句音频真正开始播放时调用，触发点就是句子的起点。

@@ -25,19 +25,30 @@
     interaction: 5,
   };
 
-  // 兼容旧的数字优先级：1=camera，2=chat-mood，3=chat-keyword
+  // 兼容旧的数字优先级：1=camera（反射），2=chat-mood（情绪），3=chat-keyword（主动动作）
+  // 交互层（5）只留给真实的用户交互：点击 / 摄像头手势 / 表情反应，避免对话动作冒充交互
   const LEGACY_PRIORITY_TO_LAYER = {
     1: 'reflex',
     2: 'emotion',
-    3: 'interaction',
+    3: 'action',
   };
 
-  let _hooks = null;   // { update(t), request(name, opts), owners: { part: () => layerName } }
+  let _hooks = null;   // { update(t), request(name, opts), owners: { part: () => layerName }, current: () => actionName }
   let _frames = 0;
+
+  // 抢占/恢复记录（P3.5）：_active 表示当前真正在播的动作来源
+  let _active = null;
+  let _lastRequest = null;
+  let _lastPreempt = null;
+  let _lastRelease = null;
 
   function init(hooks) {
     _hooks = hooks || null;
     _frames = 0;
+    _active = null;
+    _lastRequest = null;
+    _lastPreempt = null;
+    _lastRelease = null;
   }
 
   function layerWeight(name) {
@@ -65,13 +76,47 @@
     const layer = normalizeLayer(options);
     options.layer = layer;
     options.priority = options.priority ?? layerWeight(layer);
-    return _hooks.request(name, options);
+
+    // 记录请求前的在位动作，用于判定"抢占"
+    const before = _active && _hooks.current && _hooks.current() === _active.name ? _active : null;
+
+    const result = _hooks.request(name, options);
+
+    const playing = _hooks.current ? _hooks.current() : null;
+    const started = playing === name;
+    const at = Date.now();
+    _lastRequest = {
+      name,
+      layer,
+      source: options.source || '',
+      priority: options.priority,
+      at,
+      started,
+    };
+    if (started) {
+      // 高层请求顶掉了低层动作 → 记一条抢占，供调试与闭环查询
+      if (before && before.name !== name && layerWeight(layer) > layerWeight(before.layer)) {
+        _lastPreempt = {
+          at,
+          from: Object.assign({}, before),
+          by: { name, layer, source: options.source || '' },
+        };
+        console.log('[BodyController] 抢占:', before.layer + ':' + before.name, '→', layer + ':' + name);
+      }
+      _active = { name, layer, source: options.source || '', at };
+    }
+    return result;
   }
 
   /** 每帧唯一入口：内部仍按 姿态 → 动作 → 待机 的原顺序推进 */
   function update(t) {
     if (!_hooks || typeof _hooks.update !== 'function') return;
     _frames += 1;
+    // 动作自然结束 → 释放占用，低层（注视/呼吸/说话手势）自动恢复
+    if (_active && _hooks.current && _hooks.current() !== _active.name) {
+      _lastRelease = { at: Date.now(), from: Object.assign({}, _active) };
+      _active = null;
+    }
     _hooks.update(t);
   }
 
@@ -99,6 +144,11 @@
         arms: owner('arms'),
         mouth: owner('mouth'),
       },
+      // P3.5：交互收口后的抢占/释放记录
+      active: _active ? Object.assign({}, _active) : null,
+      lastRequest: _lastRequest ? Object.assign({}, _lastRequest) : null,
+      lastPreempt: _lastPreempt ? JSON.parse(JSON.stringify(_lastPreempt)) : null,
+      lastRelease: _lastRelease ? JSON.parse(JSON.stringify(_lastRelease)) : null,
     };
   }
 

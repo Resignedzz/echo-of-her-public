@@ -85,7 +85,13 @@ function _dispatchChatAction(text, mood) {
     // 频控压掉时返回 'blocked'：说明命中过，只是不许再动，不再降级触发别的动作
     if (!_actionRateAllow(name, now)) { console.log('[Action] blocked:', name); return 'blocked'; }
     _actionRateMark(name, now);
-    window.playAction(name, { priority, source: priority === 3 ? 'chat-keyword' : 'chat-mood' });
+    // P3.5：对话动作不算用户交互，按语义落到 action / emotion 层
+    const isKeyword = priority === 3;
+    window.playAction(name, {
+      layer: isKeyword ? 'action' : 'emotion',
+      priority,
+      source: isKeyword ? 'chat-keyword' : 'chat-mood',
+    });
     console.log('[Action]', name, 'P' + priority);
     return true;
   };
@@ -217,7 +223,7 @@ async function _previewAction(spec) {
   if (!reg.ok) { console.warn('[Chat] 试播注册失败:', reg.errors); return; }
   _previewState = { name: spec.name, backup };
   if (!existed) _previewNames.add(spec.name);
-  window.playAction(spec.name, { priority: 3, source: 'chat-preview' });
+  window.playAction(spec.name, { layer: 'action', priority: 3, source: 'chat-preview' });
 }
 
 function _cancelPreview() {
@@ -254,7 +260,7 @@ async function _maybeLearnAction(text) {
     } else if (r.ok && r.saved && r.spec) {
       // 后端未开启 preview（旧版本兼容）
       console.log('[Chat] 学会动作:', r.spec.name, r.spec.label);
-      window.playAction(r.spec.name, { priority: 3, source: 'chat-keyword' });
+      window.playAction(r.spec.name, { layer: 'action', priority: 3, source: 'chat-keyword' });
       addMsg(`学会了「${r.spec.label || r.spec.name}」，看～`, 'her');
     } else {
       console.warn('[Chat] 动作学习失败:', r.errors);
@@ -287,7 +293,7 @@ function _showActionConfirm(el, spec, desc) {
     if (r.ok) {
       _previewState = null;
       row.remove();
-      window.playAction(spec.name, { priority: 3, source: 'chat-keyword' });
+      window.playAction(spec.name, { layer: 'action', priority: 3, source: 'chat-keyword' });
       addMsg(`学会啦，这个动作叫「${spec.label || spec.name}」～`, 'her');
     } else {
       _previewNames.add(spec.name);
