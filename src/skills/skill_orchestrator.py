@@ -86,6 +86,34 @@ def create_draft(sid: str, spec: dict) -> dict:
     return {"ok": True, "id": rid, "status": "pending"}
 
 
+# ── 聊天入口：识别"查资料 + 整理成文"的复合意图，只生成草案建议，无副作用 ──
+_COMPOUND_RE = re.compile(
+    r"(查|搜索|检索|调研|研究|了解)[^。！？!?\n]{0,24}?"
+    r"(然后|之后|再|并且|并|接着)[^。！？!?\n]{0,10}?"
+    r"(写|整理|总结|生成|润色|汇总|成文)"
+)
+
+
+def suggest_for_message(text: str) -> dict | None:
+    """命中复合意图时返回 researcher→writer 规格，否则 None。纯函数，不入队。"""
+    s = str(text or "").strip()
+    if not s or len(s) > 120 or not _COMPOUND_RE.search(s):
+        return None
+    topic = s[:80]
+    return {
+        "kind": "skill_orchestration",
+        "version": 1,
+        "name": "chat-compound",
+        "query": topic,
+        "steps": [
+            {"id": "s1", "skill": "researcher", "input": topic,
+             "params": {"query": topic}},
+            {"id": "s2", "skill": "writer", "input": "${s1.output}",
+             "params": {"topic": topic}},
+        ],
+    }
+
+
 def _render(template: str, query: str, outputs: dict) -> str:
     text = str(template or "").replace("${query}", query or "")
     for key, val in outputs.items():

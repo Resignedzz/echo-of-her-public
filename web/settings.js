@@ -278,6 +278,7 @@ function _fmtTime(ts) {
 
 const REVIEW_KIND_LABELS = {
   preference: '偏好', memory_fact: '记忆', skill_tip: '技巧',
+  skill_orchestration: '编排', proactive_question: '主动提问',
 };
 
 function _reviewSummary(item) {
@@ -286,6 +287,11 @@ function _reviewSummary(item) {
   if (item.kind === 'preference') return p.preference || '';
   if (item.kind === 'memory_fact') return p.fact || '';
   if (item.kind === 'skill_tip') return '[' + (p.skill || '') + '] ' + (p.tip || '');
+  if (item.kind === 'skill_orchestration') {
+    const chain = (p.steps || []).map(s => s.skill).join(' → ');
+    return (p.name || '编排') + '：' + chain + '（' + (p.query || '').slice(0, 40) + '）';
+  }
+  if (item.kind === 'proactive_question') return p.question || '';
   return JSON.stringify(p).slice(0, 80);
 }
 

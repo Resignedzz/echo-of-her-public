@@ -636,10 +636,23 @@ async def api_chat(req: ChatReq):
         # 上一轮技能结果若被用户否定或重问，先记失败，再处理本轮
         mark_rejection(req.sid, req.message)
         mark_reask(req.sid, req.message)
-        _routed = await route_and_run(req.sid, req.message, turn_id=turn_id)
-        if _routed:
-            _m_skill = _routed["injection"]
-            system_prompt += _m_skill
+        # P4.3 复合任务聊天入口：明确的"查资料+整理成文"优先生成编排草案（L2 待审），
+        # 而不是只跑单技能 researcher；批准≠执行，草案需用户在学习设置页确认
+        from .skills.skill_orchestrator import create_draft, suggest_for_message
+        _spec = suggest_for_message(req.message)
+        _draft = create_draft(req.sid, _spec) if _spec else {"ok": False}
+        if _draft.get("ok"):
+            system_prompt += (
+                f"\n\n系统提示：用户这条消息是「查资料并整理成文」的复合任务。"
+                f"已生成两步方案（researcher 查资料 → writer 整理成文）并放入待审队列"
+                f"（编号 {_draft['id']}），需用户在学习设置页批准后才会执行。"
+                f"请用一两句话告诉他方案已备好、等他批准，不要假装已经完成。"
+            )
+        else:
+            _routed = await route_and_run(req.sid, req.message, turn_id=turn_id)
+            if _routed:
+                _m_skill = _routed["injection"]
+                system_prompt += _m_skill
     except Exception as e:
         logging.warning(f"技能路由失败（已忽略）: {e}")
 

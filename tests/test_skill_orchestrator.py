@@ -128,3 +128,37 @@ def test_run_aborts_on_failed_step(temp_db, monkeypatch):
 def test_run_rejects_unknown_id(temp_db):
     result = asyncio.run(orch.run_approved(9999))
     assert not result["ok"]
+
+
+# ── P4.3 聊天入口：复合意图识别（纯函数） ──
+
+def test_suggest_matches_compound_intent():
+    spec = orch.suggest_for_message("帮我查一下 HTTP 缓存的最新实践，然后整理成一篇文章")
+    assert spec is not None
+    assert [s["skill"] for s in spec["steps"]] == ["researcher", "writer"]
+    assert orch.validate_spec(spec) == []
+
+
+def test_suggest_matches_reversed_order():
+    assert orch.suggest_for_message("先调研一下竞品动态再写个总结") is not None
+
+
+def test_suggest_ignores_single_skill_query():
+    assert orch.suggest_for_message("HTTP 缓存是什么") is None
+    assert orch.suggest_for_message("帮我查一下明天天气") is None
+
+
+def test_suggest_ignores_chitchat():
+    assert orch.suggest_for_message("今天好累啊") is None
+    assert orch.suggest_for_message("") is None
+
+
+def test_suggest_ignores_overlong_message():
+    assert orch.suggest_for_message("查一下资料然后写个总结" + "嗯" * 130) is None
+
+
+def test_suggest_does_not_enqueue(temp_db):
+    orch.suggest_for_message("查一下 HTTP 缓存然后整理成文")
+    pending = [r for r in db.review_queue_list(status="pending", limit=50)
+               if r["kind"] == "skill_orchestration"]
+    assert pending == []
