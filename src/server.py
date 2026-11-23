@@ -1596,6 +1596,30 @@ async def api_learning_review_reject(req: ReviewResolve):
     return {"ok": True}
 
 
+class OrchestrationDraft(BaseModel):
+    spec: dict
+    query: str = ""
+    sid: str = "default"
+
+
+@app.post("/api/orchestrations", summary="提交技能编排草案（L2 待审，绝不直接执行）")
+async def api_orchestration_create(req: OrchestrationDraft):
+    from .skills import skill_orchestrator
+    spec = dict(req.spec or {})
+    if req.query:
+        spec["query"] = req.query
+    return skill_orchestrator.create_draft(req.sid, spec)
+
+
+@app.post("/api/orchestrations/{review_id}/run", summary="执行已批准的编排（仅 approved，批准≠执行）")
+async def api_orchestration_run(review_id: int):
+    from .skills import skill_orchestrator
+    result = await skill_orchestrator.run_approved(review_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("error"))
+    return result
+
+
 @app.get("/api/learning/tips", summary="技能技巧列表（复盘产出）")
 async def api_learning_tips(
     skill: str = Query(""),

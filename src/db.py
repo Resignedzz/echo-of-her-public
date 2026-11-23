@@ -233,6 +233,7 @@ DEFAULT_GRANTS = {
     "proactive.ask": "L2",      # 发现知识空白后主动向用户提问（P4）
     "learning.autonomous": "L1", # 自主学习（后台主动查询知识并记进知识库，P5）
     "action.create": "L2",      # 自主生成新动作并写入动作库（需用户确认）
+    "skill.orchestrate": "L2",  # 技能编排：草案需确认，批准≠执行（P4）
 }
 
 
