@@ -90,6 +90,19 @@ STRONG_CUES = (
     "帮我查", "帮我搜", "搜索", "翻译", "写一份", "写个代码", "代码", "报错",
 )
 
+# 主观句式否决：任务词被"你/我"包在观点征询或自我指涉里，几乎不是要她做事
+# 例：「你为什么总是这么可爱」「你说什么是幸福」「研究一下你的脑回路」「跟你介绍下今天」
+_SUBJECTIVE_RE = re.compile(
+    r"[你我][^，。！？,.!?]{0,6}(?:是什么|什么是|为什么|怎么|介绍|研究|分析)"
+    r"|(?:介绍|研究|分析)[^，。！？,.!?]{0,4}[你我]"
+)
+# 明确任务框：出现时不走主观否决，避免挡住真实检索（"帮我查一下 X 是什么"）
+TASK_FRAME = (
+    "帮我", "请帮", "给我", "能否", "可以帮", "查一下", "查查", "搜一下", "搜索",
+    "想知道", "想了解", "了解一下", "找一下", "整理一下", "总结一下",
+    "写一份", "翻译", "告诉我", "教教我",
+)
+
 # 时效性提示词：命中即认为需要联网，走 researcher
 _FRESH_HINT = ("天气", "气温", "新闻", "股价", "汇率", "比分",
                "航班", "车次", "油价", "票价", "上映")
@@ -129,8 +142,11 @@ def _gate(message: str) -> bool:
     msg = (message or "").strip()
     if len(msg) < 4:
         return False
-    strong = any(c in msg for c in STRONG_CUES)
-    if not strong and any(c in msg for c in VETO_CUES):
+    if any(c in msg for c in STRONG_CUES):
+        return any(c in msg for c in GATE_CUES)
+    if any(c in msg for c in VETO_CUES):
+        return False
+    if not any(c in msg for c in TASK_FRAME) and _SUBJECTIVE_RE.search(msg):
         return False
     return any(c in msg for c in GATE_CUES)
 
@@ -166,6 +182,81 @@ def mark_rejection(sid: str, message: str) -> None:
             return
     except Exception as e:
         log.warning(f"[router] 否定归因失败（已忽略）: {e}")
+
+
+# ── 重问识别（P0：上一轮技能没答好，用户换个说法再问） ──
+REASK_WINDOW = 1800          # 只归因 30 分钟内的上一轮技能调用
+REASK_JACCARD = 0.43         # 二元组 Jaccard ≈ Dice 0.6：近似原句重问
+REASK_CUE_JACCARD = 0.20     # 带重问口癖时放宽，允许换说法
+REASK_CUES = (
+    "再问", "重新", "再查一次", "再搜一次", "再说一次",
+    "没回答我", "还没回答", "答非所问", "我问的是", "我是问",
+)
+_REASK_PUNCT = re.compile(r"[\s，。！？,.!?~～、；;：:\"'“”‘’（）()\[\]【】]")
+
+
+def reask_score(prev: str, cur: str) -> float:
+    """两句用户消息的二元组 Jaccard（去掉标点空白后比较）。"""
+    a = _REASK_PUNCT.sub("", (prev or "").lower())
+    b = _REASK_PUNCT.sub("", (cur or "").lower())
+    if len(a) < 4 or len(b) < 4:
+        return 0.0
+    return db._similarity(a, b)
+
+
+def is_reask(prev: str, cur: str) -> bool:
+    """近似原句直接判重问；换说法需同时带重问口癖，避免把新任务误判成失败。"""
+    score = reask_score(prev, cur)
+    if score >= REASK_JACCARD:
+        return True
+    return score >= REASK_CUE_JACCARD and any(c in (cur or "") for c in REASK_CUES)
+
+
+def _previous_user_message(sid: str, current: str) -> str:
+    """本轮之前最近的一条用户消息（跳过刚保存的本轮，精确重复时只跳一份）。"""
+    cur = (current or "").strip()
+    skipped = False
+    for m in reversed(db.messages_load_recent(sid, limit=8)):
+        if m.get("role") != "user":
+            continue
+        content = (m.get("content") or "").strip()
+        if not skipped and content == cur:
+            skipped = True
+            continue
+        return content
+    return ""
+
+
+def mark_reask(sid: str, message: str) -> None:
+    """用户重问上一轮技能问题时，补一条失败留痕（与否定归因并列）。"""
+    if not message or any(c in message for c in REJECT_CUES):
+        return  # 否定句交给 mark_rejection，避免重复归因
+    try:
+        last = None
+        for r in db.learning_journal_list(sid=sid, limit=20):
+            scope = r.get("scope")
+            if scope == "fail" and time.time() - (r.get("ran_at") or 0) <= REASK_WINDOW:
+                return  # 这一轮已经归因过，没有新的技能调用就不重复记
+            if scope != "skill":
+                continue
+            if time.time() - (r.get("ran_at") or 0) > REASK_WINDOW:
+                return
+            last = r
+            break
+        if not last:
+            return
+        prev = _previous_user_message(sid, message)
+        if not prev or not is_reask(prev, message):
+            return
+        skill = last.get("input_range", "")
+        score = reask_score(prev, message)
+        db.learning_journal_save(
+            sid, "route", "fail", skill,
+            f"用户重问（相似度 {score:.2f}），归因上一轮 {skill}", 0,
+        )
+        log.info(f"[router] 用户重问，上一轮 {skill} 已记失败（相似度 {score:.2f}）")
+    except Exception as e:
+        log.warning(f"[router] 重问归因失败（已忽略）: {e}")
 
 
 def _rule_decide(message: str) -> dict | None:

@@ -54,7 +54,7 @@ from .skills import skill_manager
 from .skills.task_planner import TaskPlanner
 from .skills.skill_executor import SkillExecutor
 from .skills.base_skill import SkillContext
-from .skills.skill_router import mark_rejection, route_and_run
+from .skills.skill_router import mark_reask, mark_rejection, route_and_run
 from .preference_learner import get_preference_learner
 from .persona_growth import get_persona_growth_engine
 from .learning_scheduler import get_learning_scheduler
@@ -633,8 +633,9 @@ async def api_chat(req: ChatReq):
     _m_skill = ""
     _routed = None
     try:
-        # 上一轮技能结果若被用户否定，先记失败，再处理本轮
+        # 上一轮技能结果若被用户否定或重问，先记失败，再处理本轮
         mark_rejection(req.sid, req.message)
+        mark_reask(req.sid, req.message)
         _routed = await route_and_run(req.sid, req.message, turn_id=turn_id)
         if _routed:
             _m_skill = _routed["injection"]
