@@ -9,7 +9,11 @@ const http = require('http');
 const fs = require('fs');
 const net = require('net');
 
-const PROJECT_ROOT = path.join(__dirname, '..');
+// 打包态: extraResources 把 web 和 assets 放在 process.resourcesPath 下
+// 开发态: pet-standalone/.. 是项目根，下面有 web/ assets/
+const RESOURCES_ROOT = app.isPackaged
+  ? process.resourcesPath
+  : path.resolve(__dirname, '..');
 // 主应用用 findFreePort(17580) 起服务器; 手动跑 server.py 默认 8080
 const PROBE_PORTS = [17580, 17581, 17582, 17583, 17584, 8080];
 const MIME = {
@@ -103,8 +107,13 @@ function startMiniServer() {
           return;
         }
         const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/, '');
-        const file = path.normalize(path.join(PROJECT_ROOT, rel));
-        if (!file.startsWith(PROJECT_ROOT) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+        const file = path.normalize(path.join(RESOURCES_ROOT, rel));
+        // 只允许 web/ 和 assets/ 下的文件，防止 ../ 穿越
+        const allowed = path.normalize(path.join(RESOURCES_ROOT, 'web')).toLowerCase();
+        const allowed2 = path.normalize(path.join(RESOURCES_ROOT, 'assets')).toLowerCase();
+        const low = file.toLowerCase();
+        if (!(low.startsWith(allowed + path.sep) || low.startsWith(allowed2 + path.sep) || low === allowed || low === allowed2)
+            || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
           res.writeHead(404);
           res.end('not found');
           return;
