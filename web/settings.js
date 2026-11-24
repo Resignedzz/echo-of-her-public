@@ -278,7 +278,7 @@ function _fmtTime(ts) {
 
 const REVIEW_KIND_LABELS = {
   preference: '偏好', memory_fact: '记忆', skill_tip: '技巧',
-  skill_orchestration: '编排', proactive_question: '主动提问',
+  skill_orchestration: '编排', proactive_question: '主动提问', refusal: '拒答',
 };
 
 function _reviewSummary(item) {
@@ -292,6 +292,7 @@ function _reviewSummary(item) {
     return (p.name || '编排') + '：' + chain + '（' + (p.query || '').slice(0, 40) + '）';
   }
   if (item.kind === 'proactive_question') return p.question || '';
+  if (item.kind === 'refusal') return '她拒绝了「' + (p.user || p.request || '').slice(0, 40) + '」' + (p.evidence_hit ? '（有依据）' : '（未见依据）');
   return JSON.stringify(p).slice(0, 80);
 }
 

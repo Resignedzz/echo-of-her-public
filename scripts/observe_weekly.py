@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sqlite3
 import statistics
@@ -101,6 +102,25 @@ def main() -> int:
         (start,),
     ) or 0
 
+    # ── 拒答（M5：能说不且理由正当） ──
+    ref_rows = con.execute(
+        "select payload, status from review_queue where kind='refusal' and created_at >= ?",
+        (start,),
+    ).fetchall()
+    ref_total = len(ref_rows)
+    ref_hit = 0
+    for r in ref_rows:
+        try:
+            p = json.loads(r["payload"] or "{}")
+        except Exception:
+            p = {}
+        if p.get("evidence_hit"):
+            ref_hit += 1
+    ref_pending = sum(1 for r in ref_rows if r["status"] == "pending")
+    ref_ok = sum(1 for r in ref_rows if r["status"] == "approved")
+    ref_bad = sum(1 for r in ref_rows if r["status"] == "rejected")
+    ref_per_100 = f"{ref_total / user_msgs * 100:.1f}" if user_msgs else "—"
+
     # ── tips ──
     injected = one(con, "select count(*) from tip_events where event='injected' and created_at >= ?", (start,)) or 0
     outcomes = con.execute(
@@ -165,6 +185,15 @@ def main() -> int:
         f"| 低分（<0.6） | {low}（{pct(low, len(scores))}） |",
         f"| 低分入池 / 已结案 | {low_pool} / {low_closed} |",
         "",
+        "## 拒答（M5）",
+        "",
+        "| 指标 | 数值 |",
+        "|---|---|",
+        f"| 拒答样本 | {ref_total} |",
+        f"| 每百条用户消息 | {ref_per_100} |",
+        f"| 回复点明依据 | {ref_hit}（{pct(ref_hit, ref_total)}） |",
+        f"| 待审 / 理由成立 / 无依据 | {ref_pending} / {ref_ok} / {ref_bad} |",
+        "",
         "## 经验（tips）",
         "",
         "| 指标 | 数值 |",
@@ -207,6 +236,12 @@ def main() -> int:
         flags.append(f"负反馈 {negate + reask} 次（否定 {negate} / 重问 {reask}），属用户侧信号，需看具体轮次")
     if len(scores_tip) < 20:
         flags.append(f"tip 结果样本仅 {len(scores_tip)} 条，成功率不具统计意义")
+    if ref_total == 0 and user_msgs >= 50:
+        flags.append("本周没有拒答样本：需人工抽查是「确实没有冲突请求」还是「一味顺从」（M5 失败信号）")
+    elif ref_bad:
+        flags.append(f"有 {ref_bad} 条拒答被评审为缺乏依据，需要检查立场注入是否把无关记忆当成了理由")
+    elif ref_hit < ref_total * 0.5:
+        flags.append(f"仅 {ref_hit}/{ref_total} 条拒答在回复里点明了依据，可追溯性不足")
     if not flags:
         flags.append("本周无触发阈值的异常项")
     lines += ["## 关注点", ""] + [f"- {f}" for f in flags] + [""]

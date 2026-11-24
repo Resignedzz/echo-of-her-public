@@ -50,6 +50,7 @@ from . import persona_extractor
 from . import stt
 from .reply_repair import repair_final_reply
 from .source_guard import build_source_guard
+from .refusal import build_stance_block, capture_refusal
 from .skills import skill_manager
 from .skills.task_planner import TaskPlanner
 from .skills.skill_executor import SkillExecutor
@@ -629,6 +630,17 @@ async def api_chat(req: ChatReq):
         _m_growth = f"\n\n{persona_prompt}"
         system_prompt += _m_growth
 
+    # M5：把记忆/人格/能力边界作为可追溯依据注入，让她在该拒绝时有据可说
+    _m_stance = ""
+    _stance_evidence = []
+    try:
+        _stance, _stance_evidence = build_stance_block(req.sid, req.message)
+        if _stance:
+            _m_stance = f"\n\n{_stance}"
+            system_prompt += _m_stance
+    except Exception as e:
+        logging.warning(f"拒答依据注入失败（已忽略）: {e}")
+
     # 技能路由：判断这轮要不要真的动手（默认不动；不确信、失败、超时都静默降级）
     _m_skill = ""
     _routed = None
@@ -681,12 +693,13 @@ async def api_chat(req: ChatReq):
     db.prompt_metrics_save(req.sid, "chat", {
         "frontend": len(req.system_prompt or "") or (
             len(system_prompt) - len(_m_facts) - len(_m_summary) - len(_m_pref)
-            - len(_m_growth) - len(_m_skill)
+            - len(_m_growth) - len(_m_stance) - len(_m_skill)
         ),
         "facts": len(_m_facts),
         "summary": len(_m_summary),
         "preference": len(_m_pref),
         "growth": len(_m_growth),
+        "stance": len(_m_stance),
         "skill": len(_m_skill),
     }, len(system_prompt))
 
@@ -788,6 +801,12 @@ async def api_chat(req: ChatReq):
                 db.thought_trace_add(req.sid, turn_id, 4, "reply", content=clean_reply)
             except Exception as e:
                 logging.debug(f"[trace] reply 留痕失败: {e}")
+            # M5：拒绝用户请求时留样本（依据已随 prompt 注入），供人工评审
+            capture_refusal(
+                req.sid, req.message, clean_reply,
+                _routed["skill"] if _routed else "", _stance_evidence,
+                [f.get("fact", "") for f in facts],
+            )
 
         # 通知学习调度器：一轮对话完成（静默 5 分钟后触发增量提炼）
         get_learning_scheduler().notify_turn(req.sid)
@@ -1567,6 +1586,8 @@ def _apply_review_payload(item: dict) -> str:
             db.knowledge_gaps_set_status(gap_id, "armed")
             return f"已备好主动提问: {payload.get('question', '')[:50]}"
         return "缺少 gap_id，仅留痕"
+    if kind == "refusal":
+        return "拒答理由成立，已留痕"
     return f"未知类型 {kind}，仅标记通过"
 
 

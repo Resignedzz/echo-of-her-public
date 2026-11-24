@@ -1562,7 +1562,7 @@ async function init(){
 init();
 
 // ═══ 学习成果入口（P2：角标 + 弹层 + 对话卡片） ═══
-const _REVIEW_KIND_LABELS = { preference: '偏好', memory_fact: '记忆', skill_tip: '技巧' };
+const _REVIEW_KIND_LABELS = { preference: '偏好', memory_fact: '记忆', skill_tip: '技巧', refusal: '拒答' };
 
 function reviewItemSummary(item) {
   let p = item.payload;
@@ -1570,6 +1570,7 @@ function reviewItemSummary(item) {
   if (item.kind === 'preference') return p.preference || '';
   if (item.kind === 'memory_fact') return p.fact || '';
   if (item.kind === 'skill_tip') return '[' + (p.skill || '') + '] ' + (p.tip || '');
+  if (item.kind === 'refusal') return '她拒绝了「' + (p.user || p.request || '').slice(0, 40) + '」' + (p.evidence_hit ? '（有依据）' : '（未见依据）');
   return JSON.stringify(p).slice(0, 80);
 }
 
@@ -1588,10 +1589,12 @@ function makeReviewRow(item, onResolved) {
   text.className = 'ri-text';
   text.textContent = '【' + (_REVIEW_KIND_LABELS[item.kind] || item.kind) + '】' + reviewItemSummary(item);
   const okBtn = document.createElement('button');
-  okBtn.className = 'ri-btn ok'; okBtn.textContent = '✓'; okBtn.title = '生效';
+  okBtn.className = 'ri-btn ok'; okBtn.textContent = '✓';
+  okBtn.title = item.kind === 'refusal' ? '拒绝理由成立' : '生效';
   okBtn.onclick = () => onResolved(item.id, true, row);
   const noBtn = document.createElement('button');
-  noBtn.className = 'ri-btn no'; noBtn.textContent = '✕'; noBtn.title = '忽略';
+  noBtn.className = 'ri-btn no'; noBtn.textContent = '✕';
+  noBtn.title = item.kind === 'refusal' ? '缺乏依据，不该拒绝' : '忽略';
   noBtn.onclick = () => onResolved(item.id, false, row);
   row.appendChild(text); row.appendChild(okBtn); row.appendChild(noBtn);
   return row;
