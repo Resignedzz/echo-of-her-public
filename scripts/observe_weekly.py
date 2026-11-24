@@ -72,8 +72,12 @@ def main() -> int:
     ).fetchall()
     route_total = len(routes)
     skill_routes = sum(1 for r in routes if r["scope"] == "skill")
-    skip_routes = sum(1 for r in routes if r["scope"] == "skip")
-    fail_routes = sum(1 for r in routes if r["scope"] == "fail")
+    skip_rows = [r for r in routes if r["scope"] == "skip"]
+    fail_rows = [r for r in routes if r["scope"] == "fail"]
+    no_output = sum(1 for r in skip_rows if "无可用产出" in (r["output_summary"] or ""))
+    skip_routes = len(skip_rows) - no_output
+    negate = sum(1 for r in fail_rows if "否定" in (r["output_summary"] or ""))
+    reask = sum(1 for r in fail_rows if "重问" in (r["output_summary"] or ""))
     durations = [d for d in (parse_seconds(r["output_summary"]) for r in routes) if d is not None]
     avg_sec = f"{statistics.mean(durations):.1f}s" if durations else "—"
 
@@ -146,8 +150,9 @@ def main() -> int:
         "|---|---|",
         f"| 路由总次数 | {route_total} |",
         f"| 调用技能 | {skill_routes}（{pct(skill_routes, route_total)}） |",
-        f"| 跳过技能 | {skip_routes}（{pct(skip_routes, route_total)}） |",
-        f"| 技能失败 | {fail_routes}（{pct(fail_routes, route_total)}） |",
+        f"| 跳过（不需要/置信不足） | {skip_routes}（{pct(skip_routes, route_total)}） |",
+        f"| 技能无可用产出 | {no_output} |",
+        f"| 负反馈：否定 / 重问 | {negate} / {reask} |",
         f"| 平均耗时 | {avg_sec} |",
         "",
         "## 回复质量",
@@ -196,8 +201,10 @@ def main() -> int:
         flags.append(f"检查覆盖率仅 {pct(len(scores), turns)}，低于 50%，低分率可能失真")
     if scores and low / len(scores) > 0.15:
         flags.append(f"低分率 {pct(low, len(scores))} 超过 15%")
-    if fail_routes:
-        flags.append(f"技能失败 {fail_routes} 次，需要查看失败原因")
+    if no_output:
+        flags.append(f"技能无可用产出 {no_output} 次，需要查看执行错误")
+    if negate + reask:
+        flags.append(f"负反馈 {negate + reask} 次（否定 {negate} / 重问 {reask}），属用户侧信号，需看具体轮次")
     if len(scores_tip) < 20:
         flags.append(f"tip 结果样本仅 {len(scores_tip)} 条，成功率不具统计意义")
     if not flags:
