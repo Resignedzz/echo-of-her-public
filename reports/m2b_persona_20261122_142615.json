@@ -1,0 +1,57 @@
+{
+  "generated_at": "2026-11-22 14:26:15",
+  "strategy_filter": "persona",
+  "evaluated": 3,
+  "causal": 2,
+  "decorative": 1,
+  "causal_rate": 0.667,
+  "controls_stable": 2,
+  "by_strategy": {
+    "persona": {
+      "n": 3,
+      "causal": 2
+    }
+  },
+  "results": [
+    {
+      "turn_id": "7d504474bdd3",
+      "sid": "m2b-persona-20261122-c",
+      "strategy": "persona",
+      "signal": "conclusion",
+      "causal": true,
+      "controls_stable": true,
+      "div_mut": 0.889,
+      "div_ctrl": 0.0,
+      "excess": 0.889,
+      "mut_same": false,
+      "latency_s": 4.4
+    },
+    {
+      "turn_id": "800810687ea5",
+      "sid": "m2b-persona-20261122-b",
+      "strategy": "persona",
+      "signal": "conclusion",
+      "causal": false,
+      "controls_stable": false,
+      "div_mut": 1.0,
+      "div_ctrl": 0.286,
+      "excess": 0.714,
+      "mut_same": false,
+      "latency_s": 4.45
+    },
+    {
+      "turn_id": "6bdb6d5dc205",
+      "sid": "m2b-persona-20261122-a",
+      "strategy": "persona",
+      "signal": "conclusion",
+      "causal": true,
+      "controls_stable": true,
+      "div_mut": 1.0,
+      "div_ctrl": 0.15,
+      "excess": 0.85,
+      "mut_same": false,
+      "latency_s": 3.97
+    }
+  ],
+  "caution": "小样本只说明本轮受控重放，不代表自然用户分布或其它学习成分。"
+}

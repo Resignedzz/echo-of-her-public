@@ -69,8 +69,14 @@ assets/_tts_*.mp3
 /tools/
 docs/demo/
 
-# 实验报告输出（历史报告已入库，新报告不再跟踪）
-reports/
+# 实验报告：全部入库作为证据链（见 docs/backup-and-archive.md）
 
 # 本地发布脚本
 publish.ps1
+
+# 提交材料：大二进制不入库，随 Release / 本地归档
+docs/submission/*.docx
+docs/submission/*.pdf
+docs/submission/*.pptx
+docs/submission/*.mp4
+docs/submission/copyright_source_code.json

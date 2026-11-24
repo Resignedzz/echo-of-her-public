@@ -1,0 +1,10 @@
+const fs = require('fs');
+const vm = require('vm');
+const ctx = { window: {}, document: { getElementById: () => null, querySelectorAll: () => [] }, fetch: () => {}, console };
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('F:/echo-of-her/web/memory.js', 'utf8'), ctx);
+const f = vm.runInContext('formatProfileValue', ctx);
+console.log('object:', f('{"share":0.8,"exclusive":0.6,"stage":"熟悉"}'));
+console.log('text  :', f('喜欢喝美式咖啡'));
+console.log('array :', f('["阅读","科幻"]'));
+console.log('xss   :', f('<b>bold</b>'));
