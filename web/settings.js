@@ -7,6 +7,8 @@ window.initSettingsPage = function() {
   initOpacityRange();
   initAvatarSelector();
   loadAutonomyGrants();
+  loadCapabilities();
+  loadTools();
   loadLearningFeed();
   loadSttHotwords();
 };
@@ -268,6 +270,163 @@ async function loadAutonomyGrants() {
   } catch (e) {}
 }
 
+// ── 能力清单（D：会什么 / 缺什么 / 待批） ──
+const CAP_STATUS_LABELS = {
+  available: '现在能做', granted: '已授权', pending: '待你确认',
+  missing: '还没有', blocked: '授权也做不到', disabled: '已停用',
+};
+
+async function loadCapabilities() {
+  const box = document.getElementById('capabilityList');
+  if (!box) return;
+  try {
+    const sid = (typeof sessionId !== 'undefined' && sessionId)
+      || localStorage.getItem('eoh_sid') || '';
+    const r = await fetch('/api/capabilities?sid=' + encodeURIComponent(sid));
+    const d = await r.json();
+    if (!d.ok) return;
+    box.innerHTML = '';
+    (d.capabilities || []).forEach(c => {
+      const row = document.createElement('div');
+      row.style.cssText = 'padding:6px 0;border-bottom:1px solid var(--border);font-size:0.75rem;line-height:1.45;';
+      const head = document.createElement('div');
+      head.style.cssText = 'display:flex;align-items:center;gap:6px;';
+      const name = document.createElement('span');
+      name.style.cssText = 'flex:1;color:var(--text-primary);';
+      name.textContent = c.display_name || c.name;
+      const tag = document.createElement('span');
+      tag.textContent = CAP_STATUS_LABELS[c.status] || c.status;
+      tag.style.cssText = 'font-size:0.68rem;color:var(--text-secondary);border:1px solid var(--border);border-radius:8px;padding:1px 6px;white-space:nowrap;';
+      if (c.status === 'missing') tag.style.color = '#e0a800';
+      if (c.status === 'pending') tag.style.color = '#2f9e44';
+      if (c.status === 'blocked') tag.style.color = '#c92a2a';
+      head.appendChild(name);
+      head.appendChild(tag);
+      if (c.status === 'missing') {
+        const btn = document.createElement('button');
+        btn.textContent = '授权获取';
+        btn.style.cssText = 'font-size:0.66rem;padding:1px 8px;border-radius:8px;border:1px solid var(--border);background:transparent;color:#2f9e44;cursor:pointer;white-space:nowrap;';
+        btn.onclick = async () => {
+          if (c.risk === 'high' && !window.confirm(
+            '「' + (c.display_name || c.name) + '」涉及账号或支付，授权后也不会自动执行，只在需要时逐次确认。继续？')) return;
+          btn.disabled = true;
+          btn.textContent = '授权中…';
+          const note = document.getElementById('capabilityNote');
+          try {
+            const resp = await fetch('/api/capabilities/' + encodeURIComponent(c.name) + '/request', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sid })
+            });
+            const data = await resp.json();
+            if (note) note.textContent = data.note || data.detail || (resp.ok ? '已提交' : '操作失败');
+          } catch (e) {
+            if (note) note.textContent = '授权失败，请稍后再试';
+          }
+          loadCapabilities();
+        };
+        head.appendChild(btn);
+      }
+      const desc = document.createElement('div');
+      desc.style.cssText = 'color:var(--text-secondary);';
+      desc.textContent = (c.status === 'missing' || c.status === 'blocked')
+        ? (c.limits || c.description || '')
+        : (c.provides || c.description || '');
+      row.appendChild(head);
+      row.appendChild(desc);
+      box.appendChild(row);
+    });
+    if (!(d.capabilities || []).length) box.textContent = '还没有记录。';
+  } catch (e) {}
+}
+
+// ── 可调用工具（统一工具层） ──
+const TOOL_RISK_LABELS = { low: '低风险', medium: '中风险', high: '高风险' };
+
+function _toolMeta(t) {
+  const schema = t.params_schema || {};
+  const keys = Object.keys(schema);
+  const params = keys.length
+    ? keys.map(k => k + (schema[k] && schema[k].required ? '*' : '')).join(', ')
+    : '无参数';
+  return '超时 ' + Math.round(t.timeout) + 's · ' + (TOOL_RISK_LABELS[t.risk] || t.risk) + ' · 参数：' + params;
+}
+
+function _toolHealthText(h) {
+  if (!h || !h.calls) return '还没有调用记录';
+  const pct = Math.round((h.success_rate == null ? 0 : h.success_rate) * 100);
+  let text = '近 ' + h.calls + ' 次成功率 ' + pct + '%';
+  if (h.last_error) text += ' · 最近错误：' + h.last_error.slice(0, 60);
+  return text;
+}
+
+async function loadTools() {
+  const box = document.getElementById('toolList');
+  if (!box) return;
+  try {
+    const r = await fetch('/api/tools');
+    const d = await r.json();
+    if (!d.ok) return;
+    box.innerHTML = '';
+    (d.tools || []).forEach(t => {
+      const row = document.createElement('div');
+      row.style.cssText = 'padding:6px 0;border-bottom:1px solid var(--border);font-size:0.75rem;line-height:1.45;';
+
+      const head = document.createElement('div');
+      head.style.cssText = 'display:flex;align-items:center;gap:6px;';
+      const name = document.createElement('span');
+      name.style.cssText = 'flex:1;color:var(--text-primary);';
+      name.textContent = (t.icon ? t.icon + ' ' : '') + (t.display_name || t.name);
+      const id = document.createElement('span');
+      id.textContent = t.name;
+      id.style.cssText = 'font-size:0.66rem;color:var(--text-secondary);font-family:monospace;';
+      const btn = document.createElement('button');
+      btn.textContent = t.enabled ? '停用' : '启用';
+      btn.style.cssText = 'font-size:0.66rem;padding:1px 8px;border-radius:8px;border:1px solid var(--border);background:transparent;color:'
+        + (t.enabled ? '#c92a2a' : '#2f9e44') + ';cursor:pointer;';
+      btn.onclick = async () => {
+        btn.disabled = true;
+        btn.textContent = '…';
+        try {
+          await fetch('/api/tools/' + encodeURIComponent(t.name) + '/enabled', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: !t.enabled })
+          });
+        } catch (e) {}
+        loadTools();
+      };
+      head.appendChild(name);
+      head.appendChild(id);
+      head.appendChild(btn);
+
+      const desc = document.createElement('div');
+      desc.style.cssText = 'color:var(--text-secondary);';
+      desc.textContent = t.description || '';
+
+      const meta = document.createElement('div');
+      meta.style.cssText = 'color:var(--text-secondary);font-size:0.68rem;margin-top:1px;';
+      meta.textContent = _toolMeta(t);
+
+      const health = document.createElement('div');
+      health.style.cssText = 'font-size:0.68rem;margin-top:1px;color:'
+        + (t.health && t.health.last_error ? '#c92a2a' : 'var(--text-secondary)') + ';';
+      health.textContent = _toolHealthText(t.health);
+      if (t.health && t.health.last_error) health.title = t.health.last_error;
+
+      row.appendChild(head);
+      row.appendChild(desc);
+      row.appendChild(meta);
+      row.appendChild(health);
+      if (!t.enabled) row.style.opacity = '0.55';
+      box.appendChild(row);
+    });
+    if (!(d.tools || []).length) box.textContent = '还没有加载工具（服务启动时注册）。';
+  } catch (e) {
+    box.textContent = '工具清单加载失败。';
+  }
+}
+
 // ── Learning Feed（学习系统 P2） ──
 function _fmtTime(ts) {
   if (!ts) return '';
@@ -279,6 +438,7 @@ function _fmtTime(ts) {
 const REVIEW_KIND_LABELS = {
   preference: '偏好', memory_fact: '记忆', skill_tip: '技巧',
   skill_orchestration: '编排', proactive_question: '主动提问', refusal: '拒答',
+  capability_request: '能力申请',
 };
 
 function _reviewSummary(item) {
@@ -292,6 +452,9 @@ function _reviewSummary(item) {
     return (p.name || '编排') + '：' + chain + '（' + (p.query || '').slice(0, 40) + '）';
   }
   if (item.kind === 'proactive_question') return p.question || '';
+  if (item.kind === 'capability_request') {
+    return '缺「' + (p.display_name || p.capability || '') + '」：' + (p.user || '').slice(0, 40);
+  }
   if (item.kind === 'refusal') return '她拒绝了「' + (p.user || p.request || '').slice(0, 40) + '」' + (p.evidence_hit ? '（有依据）' : '（未见依据）');
   return JSON.stringify(p).slice(0, 80);
 }

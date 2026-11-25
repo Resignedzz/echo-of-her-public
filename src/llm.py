@@ -168,6 +168,7 @@ async def _get_ds_session():
 async def _deepseek_stream(messages: list[dict], model: str = None, temperature: float = 0.8,
                            max_tokens: int = 512):
     """Async streaming — aiohttp, non-blocking event loop."""
+    global _ds_session
     model = model or DEEPSEEK_MODEL
     url = DEEPSEEK_BASE_URL.rstrip("/") + "/chat/completions"
     payload = {"model": model, "messages": messages, "stream": True,
@@ -245,6 +246,7 @@ def _ollama_stream(messages: list[dict], model: str = None):
     payload = json.dumps({"model": model, "messages": messages, "stream": True}).encode("utf-8")
     req = urllib.request.Request(f"{OLLAMA_HOST}/api/chat", data=payload,
                                  headers={"Content-Type": "application/json"}, method="POST")
+    yielded = False
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
             for raw_line in resp:
@@ -254,12 +256,19 @@ def _ollama_stream(messages: list[dict], model: str = None):
                 try:
                     chunk = json.loads(line)
                     text = chunk.get("message", {}).get("content", "")
-                    if text: yield text
+                    if text:
+                        yielded = True
+                        yield text
                     if chunk.get("done"): return
                 except json.JSONDecodeError:
                     continue
     except Exception as e:
-        yield f"[Ollama 错误] {e}"
+        if yielded:
+            # 已经输出过内容，无法干净地切后端，只能标注中断
+            yield f"\n[输出中断] {e}"
+            return
+        # 一个字都没出：交给上层降级，不要把错误文本伪装成回复
+        raise
 
 
 def _ollama_once(messages: list[dict], model: str = None) -> str:

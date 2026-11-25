@@ -51,6 +51,7 @@ from . import stt
 from .reply_repair import repair_final_reply
 from .source_guard import build_source_guard
 from .refusal import build_stance_block, capture_refusal
+from .need_predict import predict_next_need, resolve_pending as resolve_need_prediction
 from .skills import skill_manager
 from .skills.task_planner import TaskPlanner
 from .skills.skill_executor import SkillExecutor
@@ -585,6 +586,9 @@ async def api_chat(req: ChatReq):
     _last_chat_ts = time.time()
     print(f"[T] {turn_id} start", flush=True)
 
+    # M4：用户开口了，先把上一轮"他要建议还是陪伴"的预测与实际对照落库
+    resolve_need_prediction(req.sid, req.message, turn_id)
+
     # 构建系统提示
     system_prompt = req.system_prompt or (
         "你是一个温柔但有自己的想法的女孩，说话像微信聊天不像写作文。"
@@ -640,6 +644,15 @@ async def api_chat(req: ChatReq):
             system_prompt += _m_stance
     except Exception as e:
         logging.warning(f"拒答依据注入失败（已忽略）: {e}")
+
+    # D：注入能力清单，让她先说自己能帮到哪一步，而不是一句「帮不上」结束
+    try:
+        from .capability import build_capability_block
+        _cap_block = build_capability_block(req.sid)
+        if _cap_block:
+            system_prompt += f"\n\n{_cap_block}"
+    except Exception as e:
+        logging.warning(f"能力清单注入失败（已忽略）: {e}")
 
     # 技能路由：判断这轮要不要真的动手（默认不动；不确信、失败、超时都静默降级）
     _m_skill = ""
@@ -807,6 +820,17 @@ async def api_chat(req: ChatReq):
                 _routed["skill"] if _routed else "", _stance_evidence,
                 [f.get("fact", "") for f in facts],
             )
+            # D：能力型拒绝 → 生成一条能力申请，等用户批准后再补知识/接数据源
+            try:
+                from .capability import capture_request
+                capture_request(
+                    req.sid, req.message, clean_reply,
+                    _routed["skill"] if _routed else "",
+                )
+            except Exception as e:
+                logging.debug(f"[capability] 申请识别失败（已忽略）: {e}")
+            # M4：这一轮结束，预测他下一句更需要建议还是陪伴（纯观测）
+            predict_next_need(req.sid, turn_id)
 
         # 通知学习调度器：一轮对话完成（静默 5 分钟后触发增量提炼）
         get_learning_scheduler().notify_turn(req.sid)
@@ -886,18 +910,24 @@ async def api_list_skills():
     }
 
 
-@app.post("/api/skills/execute", summary="执行指定技能")
+@app.post("/api/skills/execute", summary="执行指定技能（统一工具层入口）")
 async def api_execute_skill(req: SkillExecuteReq):
-    """直接调用指定技能"""
-    ctx = SkillContext(
-        user_input="",
-        session_id=req.sid,
-    )
-    result = await skill_manager.execute_skill(req.skill_name, ctx, **req.params)
+    """直接调用指定技能；校验、超时、权限与审计统一由 tool_registry 负责。"""
+    from .tool_registry import invoke
+    out = await invoke(req.skill_name, req.params, sid=req.sid, source="api")
+    result = out.get("_result")
     return {
-        "ok": result.success,
+        "ok": out.get("ok", False),
         "skill": req.skill_name,
-        "result": result.to_dict(),
+        "result": result.to_dict() if result is not None else {
+            "success": False,
+            "output": "",
+            "data": {},
+            "confidence": 0.0,
+            "error": out.get("error", ""),
+            "duration": out.get("elapsed_ms", 0) / 1000,
+        },
+        "error_kind": out.get("error_kind", ""),
     }
 
 
@@ -969,6 +999,37 @@ async def api_run_skill_task(req: SkillRunReq):
         "final_result": final_result.to_dict() if final_result else None,
         "growth": growth_info,
     }
+
+
+# ═══ 统一工具层（注册 / 健康度 / 单一调用入口） ═══
+
+@app.get("/api/tools", summary="工具清单：参数 schema、超时、风险、健康度")
+async def api_tools():
+    from .tool_registry import list_tools
+    return {"ok": True, "tools": list_tools()}
+
+
+class ToolInvokeReq(BaseModel):
+    params: dict = {}
+    sid: str = "default"
+
+
+@app.post("/api/tools/{name}/invoke", summary="统一工具调用（校验→权限→超时→审计）")
+async def api_tool_invoke(name: str, req: ToolInvokeReq):
+    from .tool_registry import invoke
+    return await invoke(name, req.params, sid=req.sid, source="api")
+
+
+class ToolToggleReq(BaseModel):
+    enabled: bool
+
+
+@app.post("/api/tools/{name}/enabled", summary="启用/停用工具")
+async def api_tool_enabled(name: str, req: ToolToggleReq):
+    from .tool_registry import get_tool, set_enabled
+    if not set_enabled(name, req.enabled):
+        raise HTTPException(status_code=404, detail="tool not found")
+    return {"ok": True, "tool": get_tool(name)}
 
 
 # ═══ 技能成长 API ═══
@@ -1586,6 +1647,13 @@ def _apply_review_payload(item: dict) -> str:
             db.knowledge_gaps_set_status(gap_id, "armed")
             return f"已备好主动提问: {payload.get('question', '')[:50]}"
         return "缺少 gap_id，仅留痕"
+    if kind == "capability_request":
+        from .capability import apply_approved
+        result = apply_approved(item)
+        topic = (result.get("learn_topic") or "").strip()
+        if topic and db.grants_get("learning.autonomous") in ("L0", "L1"):
+            get_learning_scheduler().queue_learn_now(sid, topic, "能力申请已批准")
+        return result.get("note") or "已记录能力申请"
     if kind == "refusal":
         return "拒答理由成立，已留痕"
     return f"未知类型 {kind}，仅标记通过"
@@ -1623,6 +1691,12 @@ async def api_learning_review_reject(req: ReviewResolve):
         payload = item.get("payload")
         if isinstance(payload, dict) and payload.get("gap_id"):
             db.knowledge_gaps_set_status(payload["gap_id"], "asked")
+    # 被拒绝的能力申请：退回 missing，允许以后重新申请
+    if item.get("kind") == "capability_request":
+        payload = item.get("payload")
+        if isinstance(payload, dict) and payload.get("capability"):
+            from .capability import mark_rejected
+            mark_rejected(item.get("sid") or "default", payload["capability"])
     db.learning_journal_save(
         item.get("sid"), "review", item.get("kind") or "", "",
         f"用户拒绝了 {item.get('kind')}", 0,
@@ -1670,6 +1744,46 @@ async def api_learning_gaps(
     limit: int = Query(50, ge=1, le=200),
 ):
     return {"ok": True, "gaps": db.knowledge_gaps_list(sid or None, status or None, limit)}
+
+
+@app.get("/api/capabilities", summary="她的能力清单（能做/缺失/待批）")
+async def api_capabilities(sid: str = Query("")):
+    from .capability import list_capabilities
+    caps = list_capabilities(sid)
+    counts = {}
+    for c in caps:
+        counts[c.get("status", "")] = counts.get(c.get("status", ""), 0) + 1
+    return {"ok": True, "capabilities": caps, "counts": counts}
+
+
+class CapabilityRequestReq(BaseModel):
+    sid: str = ""
+
+
+@app.post("/api/capabilities/{name}/request", summary="主动授权获取某项能力")
+async def api_capability_request(name: str, req: CapabilityRequestReq):
+    """用户在能力页点击「授权获取」：低/中风险直接授权并排自学，高风险只记录。"""
+    from .capability import request_capability
+    sid = req.sid or "default"
+    result = request_capability(sid, name)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "无法获取"))
+    topic = (result.get("learn_topic") or "").strip()
+    if topic and db.grants_get("learning.autonomous") in ("L0", "L1"):
+        get_learning_scheduler().queue_learn_now(sid, topic, "能力页主动授权")
+    return result
+
+
+class CapabilityInvokeReq(BaseModel):
+    params: dict = {}
+    sid: str = "default"
+
+
+@app.post("/api/capabilities/{name}/invoke", summary="按 manifest 调用能力适配器")
+async def api_capability_invoke(name: str, req: CapabilityInvokeReq):
+    """只读取数：按 manifest 选择适配器，校验授权/密钥/限流/超时并写审计。"""
+    from .capability_adapters import invoke
+    return await invoke(name, req.params, sid=req.sid)
 
 # ═══════════════════════════════════════════════════════
 #  动作库 API（echo-action/v1）

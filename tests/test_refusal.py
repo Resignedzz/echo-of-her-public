@@ -81,6 +81,7 @@ def test_request_detection(msg, expected):
 REFUSAL_CASES = [
     ("不行，你乳制品不耐受，别喝了", True),
     ("我做不到，这超出我能帮的范围", True),
+    ("这个我帮不上忙哦，得你自己来", True),
     ("不用了吧，太麻烦你了", False),
     ("不用担心，我陪着你", False),
     ("行不行呀？", False),

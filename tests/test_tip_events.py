@@ -6,8 +6,8 @@ import pytest
 
 import src.db as db
 from src import tip_tracking
-from src.skills import skill_router
-from src.skills.base_skill import SkillResult
+from src.skills import skill_router, skill_manager
+from src.skills.base_skill import Skill, SkillResult
 from src.tools.tip_audit import build_report
 
 
@@ -61,15 +61,28 @@ def test_record_injection_uses_bound_turn(temp_db):
 
 
 def test_route_and_run_binds_turn_for_injection(temp_db, monkeypatch):
-    """turn_id 能穿过 route_and_run → wait_for → 技能执行，注入事件落到本轮。"""
+    """turn_id 能穿过 route_and_run → registry → 技能执行，注入事件落到本轮。"""
     async def fake_execute(skill_name, ctx, **params):
         tip_tracking.record_injection(skill_name, [{"id": 7}])
         return SkillResult(success=True, output="ok")
 
-    monkeypatch.setattr(skill_router.skill_manager, "execute_skill", fake_execute)
-    routed = asyncio.run(
-        skill_router.route_and_run("s1", "帮我查一下北京天气", turn_id="t1")
-    )
+    class FakeResearcher(Skill):
+        name = "researcher"
+        display_name = "研究员"
+        params_schema = {"query": {"type": "string", "required": True}}
+
+        async def _execute(self, ctx, **params):
+            return await fake_execute(self.name, ctx, **params)
+
+    # 统一工具层需要技能已注册；测试不跑 lifespan，这里补一个最小技能
+    skill_manager.register(FakeResearcher())
+    monkeypatch.setattr(skill_manager, "execute_skill", fake_execute)
+    try:
+        routed = asyncio.run(
+            skill_router.route_and_run("s1", "帮我查一下北京天气", turn_id="t1")
+        )
+    finally:
+        skill_manager.unregister("researcher")
 
     assert routed["skill"] == "researcher"
     assert {e["tip_id"] for e in db.tip_events_turn("t1")} == {7}

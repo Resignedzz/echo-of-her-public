@@ -190,6 +190,44 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_gaps_sid ON knowledge_gaps(sid, status);
 
+        -- 能力清单（D：能力声明 + 获取授权；sid='' 为内置能力，个人行覆盖同名内置）
+        CREATE TABLE IF NOT EXISTS capabilities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sid TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL,
+            display_name TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT 'info',   -- info / action / expression / presence
+            description TEXT DEFAULT '',
+            provides TEXT DEFAULT '',                -- 能做什么
+            limits TEXT DEFAULT '',                  -- 做不到什么
+            data_source TEXT DEFAULT '',             -- serpapi / local / user / none
+            risk TEXT NOT NULL DEFAULT 'low',        -- low / medium / high
+            status TEXT NOT NULL DEFAULT 'available',-- available / missing / pending / granted / blocked / disabled
+            grant_scope TEXT DEFAULT '',
+            manifest TEXT DEFAULT '{}',
+            builtin INTEGER DEFAULT 0,
+            created_at REAL,
+            updated_at REAL,
+            UNIQUE(sid, name)
+        );
+        CREATE INDEX IF NOT EXISTS idx_capabilities_sid ON capabilities(sid, status);
+
+        -- 工具调用审计（统一工具层：谁在什么入口调了什么、成没成、耗时多少）
+        CREATE TABLE IF NOT EXISTS tool_invocations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sid TEXT DEFAULT '',
+            tool TEXT NOT NULL,
+            source TEXT DEFAULT '',       -- chat / api / orchestration / learning / test
+            ok INTEGER NOT NULL DEFAULT 0,
+            error_kind TEXT DEFAULT '',   -- unknown_tool / disabled / permission / missing_param / timeout / empty / exception
+            error TEXT DEFAULT '',
+            elapsed_ms INTEGER DEFAULT 0,
+            params TEXT DEFAULT '',       -- 参数快照（截断，便于复现）
+            created_at REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_tool_inv_tool ON tool_invocations(tool, created_at);
+        CREATE INDEX IF NOT EXISTS idx_tool_inv_created ON tool_invocations(created_at);
+
         -- 思考留痕（P1：可观测 / 可干预重放）
         CREATE TABLE IF NOT EXISTS thought_trace (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -206,6 +244,25 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_trace_turn ON thought_trace(sid, turn_id, step);
         CREATE INDEX IF NOT EXISTS idx_trace_created ON thought_trace(created_at);
+
+        -- M4：开口前的需求预测与事后的实际对照（纯观测，不参与回复）
+        CREATE TABLE IF NOT EXISTS need_predictions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sid TEXT NOT NULL,
+            turn_id TEXT NOT NULL,        -- 做出预测的轮次
+            predicted TEXT NOT NULL,      -- advice / company
+            confidence REAL NOT NULL DEFAULT 0.5,
+            basis TEXT DEFAULT '',
+            actual TEXT,                  -- advice / company / unknown / NULL(还没等到下一句)
+            actual_turn_id TEXT,
+            matched INTEGER,              -- 1 命中 / 0 未命中 / NULL 无法分类
+            production INTEGER NOT NULL DEFAULT 1,  -- 0=受控测试会话，不计入指标
+            label_version INTEGER NOT NULL DEFAULT 2,  -- 口径版本：1=旧三分类 / 2=neutral 细分
+            created_at REAL NOT NULL,
+            resolved_at REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_need_pred_sid ON need_predictions(sid, resolved_at);
+        CREATE INDEX IF NOT EXISTS idx_need_pred_created ON need_predictions(created_at);
     """)
     # memory_facts 增量字段（学习系统 P1；SQLite ALTER 无 IF NOT EXISTS，重复列报错即跳过）
     for ddl in (
@@ -213,6 +270,8 @@ def init_db():
         "ALTER TABLE memory_facts ADD COLUMN status TEXT DEFAULT 'active'",  # active / merged / faded
         "ALTER TABLE memory_facts ADD COLUMN supersedes_id INTEGER",
         "ALTER TABLE memory_facts ADD COLUMN last_decay_at REAL",  # P4：上次遗忘曲线衰减时间（幂等）
+        # M4 口径升级：旧行默认 v1，新写入显式传 v2
+        "ALTER TABLE need_predictions ADD COLUMN label_version INTEGER NOT NULL DEFAULT 1",
     ):
         try:
             conn.execute(ddl)
@@ -1390,6 +1449,218 @@ def review_queue_resolve(rid, status):
     except (json.JSONDecodeError, TypeError):
         pass
     return result
+
+
+# ─── 能力清单（D：能力声明与获取授权） ───────────────
+
+CAPABILITY_FIELDS = (
+    "display_name", "category", "description", "provides", "limits",
+    "data_source", "risk", "status", "grant_scope", "manifest", "builtin",
+)
+
+
+def capability_upsert(sid, name, **fields):
+    """写入/更新一条能力状态；sid='' 表示内置能力。"""
+    sid = sid or ""
+    now = time.time()
+    vals = {k: v for k, v in fields.items() if k in CAPABILITY_FIELDS}
+    if isinstance(vals.get("manifest"), (dict, list)):
+        vals["manifest"] = json.dumps(vals["manifest"], ensure_ascii=False)
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT id FROM capabilities WHERE sid=? AND name=?", (sid, name)
+        ).fetchone()
+        if row:
+            if vals:
+                sets = ", ".join(f"{k}=?" for k in vals)
+                conn.execute(
+                    f"UPDATE capabilities SET {sets}, updated_at=? WHERE id=?",
+                    (*vals.values(), now, row["id"]),
+                )
+        else:
+            cols = ["sid", "name"] + list(vals)
+            ph = ",".join("?" for _ in cols)
+            conn.execute(
+                f"INSERT INTO capabilities ({','.join(cols)}) VALUES ({ph})",
+                (sid, name, *vals.values()),
+            )
+        conn.commit()
+        out = conn.execute(
+            "SELECT * FROM capabilities WHERE sid=? AND name=?", (sid, name)
+        ).fetchone()
+        return dict(out) if out else None
+    finally:
+        conn.close()
+
+
+def capability_rows(sid=""):
+    """内置行（sid=''）+ 该会话个人行；同名由个人行覆盖，合并逻辑在 capability.py。"""
+    conn = get_db()
+    try:
+        if sid:
+            rows = conn.execute(
+                "SELECT * FROM capabilities WHERE sid IN ('', ?)", (sid,)
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM capabilities WHERE sid=''").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def capability_get(sid, name):
+    """优先取个人行，没有则退回内置行。"""
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT * FROM capabilities WHERE sid=? AND name=?", (sid or "", name)
+        ).fetchone()
+        if not row and sid:
+            row = conn.execute(
+                "SELECT * FROM capabilities WHERE sid='' AND name=?", (name,)
+            ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+# ─── 工具调用审计（统一工具层） ─────────────────────
+
+def tool_invocation_add(sid, tool, source="", ok=False, error_kind="", error="",
+                        elapsed_ms=0, params=""):
+    conn = get_db()
+    try:
+        conn.execute(
+            "INSERT INTO tool_invocations "
+            "(sid, tool, source, ok, error_kind, error, elapsed_ms, params, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (sid or "", tool, source or "", 1 if ok else 0, error_kind or "",
+             (error or "")[:300], int(elapsed_ms or 0), (params or "")[:500], time.time()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def tool_invocations_recent(tool=None, limit=20):
+    conn = get_db()
+    try:
+        if tool:
+            rows = conn.execute(
+                "SELECT * FROM tool_invocations WHERE tool=? ORDER BY id DESC LIMIT ?",
+                (tool, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM tool_invocations ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def tool_invocation_stats(days=7):
+    """按工具汇总调用量、成功率、平均耗时；供 /api/tools 和周报使用。"""
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            "SELECT tool, ok, elapsed_ms FROM tool_invocations WHERE created_at>=?",
+            (time.time() - days * 86400,),
+        ).fetchall()
+    finally:
+        conn.close()
+    stats = {}
+    for r in rows:
+        s = stats.setdefault(r["tool"], {"calls": 0, "ok": 0, "elapsed_ms": 0})
+        s["calls"] += 1
+        s["ok"] += 1 if r["ok"] else 0
+        s["elapsed_ms"] += r["elapsed_ms"] or 0
+    for s in stats.values():
+        s["success_rate"] = round(s["ok"] / s["calls"], 3) if s["calls"] else None
+        s["avg_ms"] = int(s["elapsed_ms"] / s["calls"]) if s["calls"] else 0
+        del s["elapsed_ms"]
+    return stats
+
+
+# ─── M4 需求预测（开口前预测 / 下一句对照） ─────────────
+
+def need_prediction_add(sid, turn_id, predicted, confidence, basis, production=1,
+                        label_version=2):
+    conn = get_db()
+    cur = conn.execute(
+        "INSERT INTO need_predictions "
+        "(sid, turn_id, predicted, confidence, basis, production, label_version, created_at) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (sid, turn_id, predicted, confidence, basis, 1 if production else 0,
+         label_version, time.time()),
+    )
+    conn.commit()
+    pid = cur.lastrowid
+    conn.close()
+    return pid
+
+
+def need_prediction_pending(sid):
+    """本会话最近一条尚未等到下一句的预测。"""
+    conn = get_db()
+    row = conn.execute(
+        "SELECT * FROM need_predictions WHERE sid=? AND actual IS NULL "
+        "ORDER BY id DESC LIMIT 1",
+        (sid,),
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def need_prediction_resolve(pid, actual, actual_turn_id=None):
+    """写入实际需求；unknown 时 matched 为 NULL，不计入准确率。"""
+    conn = get_db()
+    row = conn.execute(
+        "SELECT predicted FROM need_predictions WHERE id=?", (pid,)
+    ).fetchone()
+    if not row:
+        conn.close()
+        return None
+    matched = None if actual == "unknown" else (1 if row["predicted"] == actual else 0)
+    conn.execute(
+        "UPDATE need_predictions SET actual=?, actual_turn_id=?, matched=?, resolved_at=? "
+        "WHERE id=?",
+        (actual, actual_turn_id, matched, time.time(), pid),
+    )
+    conn.commit()
+    row = conn.execute("SELECT * FROM need_predictions WHERE id=?", (pid,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def need_prediction_list(sid=None, limit=200, production_only=False):
+    conn = get_db()
+    sql = "SELECT * FROM need_predictions"
+    cond, params = [], []
+    if sid:
+        cond.append("sid=?")
+        params.append(sid)
+    if production_only:
+        cond.append("production=1")
+    if cond:
+        sql += " WHERE " + " AND ".join(cond)
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(limit)
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def need_prediction_rows_since(start_ts, production_only=True, label_version=2):
+    conn = get_db()
+    sql = ("SELECT predicted, confidence, actual, matched FROM need_predictions "
+           "WHERE created_at>=? AND label_version>=?")
+    if production_only:
+        sql += " AND production=1"
+    rows = conn.execute(sql, (start_ts, label_version)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 # ─── 知识空白（学习系统 P4） ─────────────────────────

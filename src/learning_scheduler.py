@@ -493,6 +493,22 @@ class LearningScheduler:
             log.warning(f"[learning] autonomous exec error: {e}")
 
 
+    def queue_learn_now(self, sid: str, topic: str, reason: str = "能力申请已批准") -> bool:
+        """能力申请批准后立即排队自学；L2 或没有事件循环时返回 False。"""
+        topic = (topic or "").strip()
+        if not topic:
+            return False
+        if db.grants_get("learning.autonomous") not in ("L0", "L1"):
+            return False
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        loop.create_task(self._execute_autonomous_task(sid, topic, reason, "L1"))
+        log.info(f"[learning] 能力申请批准，立即自学 {sid}: {topic}")
+        return True
+
+
 _scheduler: LearningScheduler | None = None
 
 

@@ -16,7 +16,7 @@ import logging
 import re
 import time
 
-from .. import db, llm, tip_tracking
+from .. import db, llm
 from . import skill_manager
 from .base_skill import SkillContext
 
@@ -41,7 +41,6 @@ def _journal(sid: str, ok: bool, summary: str, skill: str = "") -> None:
 
 MIN_CONFIDENCE = 0.65      # 低于此置信度一律不动手
 CLASSIFY_TIMEOUT = 5.0     # 意图判定超时（秒）
-EXEC_TIMEOUT = 20.0        # 技能执行超时（秒）
 MAX_INJECT_CHARS = 1200    # 注入参考资料的最大长度
 WRITER_DELIVERY_RULES = (
     " 用户要求整理/总结时，直接交付整理结果；不要说“你已经整理好了”或评价用户的整理成果，"
@@ -345,12 +344,88 @@ async def _classify(sid: str, message: str) -> dict | None:
     return data
 
 
+def _format_capability_output(cap: dict, out: dict) -> str:
+    """把适配器返回的结构化结果压成一段可注入的参考资料。"""
+    name = cap.get("display_name") or cap.get("name") or ""
+    source = out.get("data_source") or "unknown"
+    flag = "实时" if out.get("realtime") else "非实时"
+    lines = [f"[{name} · {source} · {flag}]"]
+    data = out.get("data") or {}
+    results = data.get("results") if isinstance(data.get("results"), list) else []
+    for i, item in enumerate(results[:5], 1):
+        if not isinstance(item, dict):
+            continue
+        title = (item.get("title") or "").strip()
+        snippet = (item.get("snippet") or "").strip()[:120]
+        url = (item.get("url") or "").strip()
+        line = f"{i}. {title}"
+        if snippet:
+            line += f"：{snippet}"
+        if url:
+            line += f"（{url}）"
+        lines.append(line)
+    disclosure = out.get("disclosure")
+    if disclosure:
+        lines.append(f"边界：{disclosure}")
+    text = "\n".join(lines)
+    return text if len(text) <= MAX_INJECT_CHARS else text[:MAX_INJECT_CHARS] + "……"
+
+
+async def _route_capability(sid: str, message: str, cap: dict, t0: float) -> dict | None:
+    """调用已授权的能力适配器，并返回与技能路由一致的注入结构。"""
+    from .. import capability_adapters
+    name = cap.get("name", "")
+    out = await capability_adapters.invoke(name, {"query": message}, sid=sid)
+    if not out.get("ok"):
+        log.info(f"[router] 能力 {name} 未取到结果：kind={out.get('error_kind')} "
+                 f"err={out.get('error')}")
+        _journal(sid, False, f"{name} 未取到结果：{out.get('error_kind')}")
+        return None
+
+    output = _format_capability_output(cap, out)
+    elapsed = time.monotonic() - t0
+    _journal(sid, True, f"调用能力 {name}（{out.get('data_source')}）｜{elapsed:.1f}s",
+             f"capability:{name}")
+    log.info(f"[router] 已调用能力 {name}（{out.get('data_source')}，{elapsed:.1f}s）")
+
+    injection = (
+        "\n\n### 参考资料（你刚刚调用已授权能力查到的只读结果；用它回答，别整段照搬。"
+        "只读结果不代表实时库存或已完成交易；边界说明必须保留，"
+        "不能声称已经查到实时余票，也不能说已经替用户下单。）\n"
+        + output
+    )
+    return {
+        "skill": f"capability:{name}",
+        "capability": name,
+        "injection": injection,
+        "output": output,
+        "data": out.get("data") or {},
+        "meta": {
+            "skill": f"capability:{name}",
+            "elapsed_ms": int(elapsed * 1000),
+            "result_len": len(output),
+            "confidence": 1.0,
+        },
+    }
+
+
 async def route_and_run(sid: str, message: str, turn_id: str | None = None) -> dict | None:
     """判定并按需执行技能。返回 {"skill", "injection"} 或 None。永不抛异常。"""
     t0 = time.monotonic()
     try:
         if (db.profile_get("skill_router.enabled", "1") or "1") == "0":
             return None
+
+        # 已授权且已装配适配器的能力优先；匹配要求至少两个关键词
+        try:
+            from .. import capability_adapters
+            cap = capability_adapters.match_granted(sid, message)
+        except Exception as e:
+            cap = None
+            log.warning(f"[router] 能力匹配失败（已忽略）: {e}")
+        if cap:
+            return await _route_capability(sid, message, cap, t0)
+
         if not _gate(message):
             return None
 
@@ -369,25 +444,20 @@ async def route_and_run(sid: str, message: str, turn_id: str | None = None) -> d
             params = {}
 
         ctx = SkillContext(user_input=message, session_id=sid)
-        # 检索类技能要联网 + 合成，20s 不够；单独放宽，避免"搜索成功但被超时丢掉"
-        exec_timeout = 45.0 if skill_name == "researcher" else EXEC_TIMEOUT
-        # P2 采纳追踪：把本轮 turn 绑定到技能执行上下文，供 tip 注入留痕
-        token = tip_tracking.bind_turn(turn_id, sid, skill_name) if turn_id else None
-        try:
-            result = await asyncio.wait_for(
-                skill_manager.execute_skill(skill_name, ctx, **params),
-                timeout=exec_timeout,
-            )
-        finally:
-            if token is not None:
-                tip_tracking.reset_turn(token)
-        if not result.success or not (result.output or "").strip():
-            log.info(f"[router] {skill_name} 未产出可用结果："
-                     f"success={result.success} err={result.error}")
-            _journal(sid, False, f"{skill_name} 无可用产出")
+        # 统一工具层：校验、超时、审计都在 registry 内完成
+        from .. import tool_registry
+        outcome = await tool_registry.invoke(
+            skill_name, params, sid=sid, source="chat", turn_id=turn_id,
+        )
+        result = outcome.get("_result")
+        if not outcome.get("ok") or not (outcome.get("output") or "").strip():
+            kind = outcome.get("error_kind") or ""
+            reason = "技能执行超时" if kind == "timeout" else f"{skill_name} 无可用产出"
+            log.info(f"[router] {skill_name} 未产出可用结果：kind={kind} "
+                     f"err={outcome.get('error')}")
+            _journal(sid, False, reason)
             return None
-
-        output = result.output.strip()
+        output = outcome["output"].strip()
         if len(output) > MAX_INJECT_CHARS:
             output = output[:MAX_INJECT_CHARS] + "……"
 

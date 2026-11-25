@@ -121,6 +121,32 @@ def main() -> int:
     ref_bad = sum(1 for r in ref_rows if r["status"] == "rejected")
     ref_per_100 = f"{ref_total / user_msgs * 100:.1f}" if user_msgs else "—"
 
+    # ── 需求预测（M4：开口前预测建议/陪伴，下一句对照） ──
+    try:
+        pred_rows = con.execute(
+            "select predicted, actual, matched from need_predictions "
+            "where production=1 and label_version>=2 and created_at >= ?",
+            (start,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        pred_rows = []  # 旧库尚未迁移（下次启动 init_db 会建表）
+    pred_total = len(pred_rows)
+    pred_resolved = [r for r in pred_rows if r["actual"]]
+    pred_unknown = sum(1 for r in pred_resolved if r["actual"] == "unknown")
+    pred_eval = [r for r in pred_resolved if r["actual"] in ("advice", "company", "neutral")]
+    pred_hits = sum(1 for r in pred_eval if r["matched"] == 1)
+    pred_acc = pct(pred_hits, len(pred_eval))
+    pred_company = sum(1 for r in pred_rows if r["predicted"] == "company")
+    pred_binary = [r for r in pred_eval
+                   if r["predicted"] in ("advice", "company")
+                   and r["actual"] in ("advice", "company")]
+    pred_binary_hits = sum(1 for r in pred_binary if r["matched"] == 1)
+    pred_binary_acc = pct(pred_binary_hits, len(pred_binary))
+    pred_dist = {k: sum(1 for r in pred_rows if r["predicted"] == k)
+                 for k in ("advice", "company", "neutral")}
+    actual_dist = {k: sum(1 for r in pred_resolved if r["actual"] == k)
+                   for k in ("advice", "company", "neutral", "unknown")}
+
     # ── tips ──
     injected = one(con, "select count(*) from tip_events where event='injected' and created_at >= ?", (start,)) or 0
     outcomes = con.execute(
@@ -194,6 +220,20 @@ def main() -> int:
         f"| 回复点明依据 | {ref_hit}（{pct(ref_hit, ref_total)}） |",
         f"| 待审 / 理由成立 / 无依据 | {ref_pending} / {ref_ok} / {ref_bad} |",
         "",
+        "## 需求预测（M4，口径 v2）",
+        "",
+        "| 指标 | 数值 |",
+        "|---|---|",
+        f"| 预测次数 | {pred_total} |",
+        f"| 已对照 / 无法分类 | {len(pred_resolved)} / {pred_unknown} |",
+        f"| 三分类可评估 / 命中 | {len(pred_eval)} / {pred_hits} |",
+        f"| 三分类准确率（随机 33.3%） | {pred_acc} |",
+        f"| 二分类子集 / 命中 / 准确率（随机 50%） | {len(pred_binary)} / {pred_binary_hits} / {pred_binary_acc} |",
+        f"| 预测分布 advice/company/neutral | {pred_dist['advice']} / {pred_dist['company']} / {pred_dist['neutral']} |",
+        f"| 实际分布 advice/company/neutral/unknown | {actual_dist['advice']} / {actual_dist['company']} / {actual_dist['neutral']} / {actual_dist['unknown']} |",
+        "",
+        "> 口径 v2：中性陈述单列 neutral；旧 v1 历史行保留审计，不计入本表。",
+        "",
         "## 经验（tips）",
         "",
         "| 指标 | 数值 |",
@@ -242,6 +282,14 @@ def main() -> int:
         flags.append(f"有 {ref_bad} 条拒答被评审为缺乏依据，需要检查立场注入是否把无关记忆当成了理由")
     elif ref_hit < ref_total * 0.5:
         flags.append(f"仅 {ref_hit}/{ref_total} 条拒答在回复里点明了依据，可追溯性不足")
+    if pred_total == 0 and user_msgs >= 50:
+        flags.append("本周没有需求预测样本：确认 /api/chat 的 M4 埋点是否在运行")
+    elif len(pred_eval) >= 20 and pred_hits / len(pred_eval) <= 1 / 3:
+        flags.append(f"三分类准确率 {pred_acc} 未高于随机基线 33.3%，先别据此改变行为")
+    elif len(pred_binary) >= 20 and pred_binary_hits / len(pred_binary) <= 0.5:
+        flags.append(f"二分类准确率 {pred_binary_acc} 未高于随机基线 50%，先别据此改变行为")
+    elif pred_total >= 20 and pred_company / pred_total >= 0.9:
+        flags.append(f"{pct(pred_company, pred_total)} 的预测都是「陪伴」，接近 M4 失败信号「永远选陪着你」")
     if not flags:
         flags.append("本周无触发阈值的异常项")
     lines += ["## 关注点", ""] + [f"- {f}" for f in flags] + [""]
