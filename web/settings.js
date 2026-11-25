@@ -8,10 +8,39 @@ window.initSettingsPage = function() {
   initAvatarSelector();
   loadAutonomyGrants();
   loadCapabilities();
+  bindReloadSkills();
   loadTools();
   loadLearningFeed();
   loadSttHotwords();
 };
+
+// ── 重新扫描技能目录（新增/覆盖同名技能，不删除） ──
+function bindReloadSkills() {
+  const btn = document.getElementById('reloadSkillsBtn');
+  if (!btn || btn.dataset.bound) return;
+  btn.dataset.bound = '1';
+  btn.addEventListener('click', async () => {
+    const note = document.getElementById('toolNote');
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '扫描中…';
+    try {
+      const r = await fetch('/api/skills/reload', { method: 'POST' });
+      const d = await r.json();
+      const parts = [];
+      if ((d.added || []).length) parts.push(`新增 ${d.added.length}`);
+      if ((d.updated || []).length) parts.push(`更新 ${d.updated.length}`);
+      if ((d.errors || []).length) parts.push(`失败 ${d.errors.length}`);
+      if (note) note.textContent = parts.length ? parts.join(' · ') : '没有发现可加载的技能';
+      await loadTools();
+    } catch (e) {
+      if (note) note.textContent = '扫描失败：' + e.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  });
+}
 
 // ── 语音热词（保存后下一次识别立即生效） ──
 async function loadSttHotwords() {

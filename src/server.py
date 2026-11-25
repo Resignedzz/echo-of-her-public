@@ -910,6 +910,13 @@ async def api_list_skills():
     }
 
 
+@app.post("/api/skills/reload", summary="重新扫描技能目录")
+async def api_reload_skills():
+    """重新扫描技能目录：新增或覆盖同名技能，单个文件失败不影响其他文件。"""
+    result = await skill_manager.reload_skills()
+    return {"ok": True, **result, "count": len(skill_manager.list_skills())}
+
+
 @app.post("/api/skills/execute", summary="执行指定技能（统一工具层入口）")
 async def api_execute_skill(req: SkillExecuteReq):
     """直接调用指定技能；校验、超时、权限与审计统一由 tool_registry 负责。"""

@@ -3,8 +3,9 @@
 """
 from __future__ import annotations
 
-import importlib
+import importlib.util
 import logging
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -93,55 +94,80 @@ class SkillManager:
 
     # ─── 自动加载 ──────────────────────────────────
 
-    async def load_skills_from_dir(self, skills_dir: str | Path) -> int:
-        """
-        从目录自动加载技能
-        
-        目录中每个 .py 文件（除了 __init__.py）都应该包含一个技能类，
-        技能类应该是 Skill 的子类，并且模块中有一个 skill 实例。
-        """
-        skills_dir = Path(skills_dir)
-        if not skills_dir.exists():
-            log.warning(f"技能目录不存在: {skills_dir}")
-            return 0
+    @staticmethod
+    def _instantiate(module) -> Skill | None:
+        """从模块里找技能实例：优先 skill 变量，其次第一个 Skill 子类。"""
+        if hasattr(module, "skill") and isinstance(module.skill, Skill):
+            return module.skill
+        for attr_name in dir(module):
+            attr = getattr(module, attr_name)
+            if (
+                isinstance(attr, type)
+                and issubclass(attr, Skill)
+                and attr is not Skill
+            ):
+                return attr()
+        return None
 
-        count = 0
-        for py_file in skills_dir.glob("*.py"):
+    def _load_module(self, py_file: Path, module_name: str):
+        """按文件路径加载模块：重新执行源码，不依赖 import 缓存。"""
+        spec = importlib.util.spec_from_file_location(module_name, py_file)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"无法加载 {py_file.name}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        try:
+            spec.loader.exec_module(module)
+        except Exception:
+            sys.modules.pop(module_name, None)
+            raise
+        return module
+
+    async def reload_skills(self, skills_dir: str | Path | None = None) -> dict:
+        """重新扫描技能目录：新增或覆盖同名技能，失败的单个文件不影响其他文件。
+
+        只扫描指定目录里的 .py，不接收任意路径之外的代码，也不执行网络安装。
+        """
+        skills_dir = Path(skills_dir) if skills_dir else Path(__file__).parent / "skills"
+        added: list[str] = []
+        updated: list[str] = []
+        errors: list[dict] = []
+
+        if not skills_dir.exists():
+            return {
+                "added": added,
+                "updated": updated,
+                "errors": [{"file": str(skills_dir), "error": "目录不存在"}],
+            }
+
+        for py_file in sorted(skills_dir.glob("*.py")):
             if py_file.name.startswith("_"):
                 continue
-
-            module_name = py_file.stem
+            module_name = f"{__package__}.skills.{py_file.stem}"
             try:
-                # 动态导入模块
-                module_path = f"src.skills.skills.{module_name}"
-                module = importlib.import_module(module_path)
-
-                # 查找技能实例（优先找 skill 变量）
-                if hasattr(module, "skill") and isinstance(module.skill, Skill):
-                    await module.skill.initialize()
-                    self.register(module.skill)
-                    count += 1
-                else:
-                    # 找 Skill 的子类
-                    for attr_name in dir(module):
-                        attr = getattr(module, attr_name)
-                        if (
-                            isinstance(attr, type)
-                            and issubclass(attr, Skill)
-                            and attr is not Skill
-                        ):
-                            skill_instance = attr()
-                            await skill_instance.initialize()
-                            self.register(skill_instance)
-                            count += 1
-                            break
-
+                module = self._load_module(py_file, module_name)
+                instance = self._instantiate(module)
+                if instance is None:
+                    errors.append({"file": py_file.name, "error": "未找到 Skill 子类或 skill 实例"})
+                    continue
+                await instance.initialize()
+                existed = instance.name in self._skills
+                self.register(instance)
+                (updated if existed else added).append(instance.name)
             except Exception as e:
-                log.error(f"加载技能 {module_name} 失败: {e}")
+                log.error(f"加载技能 {py_file.name} 失败: {e}")
+                errors.append({"file": py_file.name, "error": f"{type(e).__name__}: {e}"})
 
-        log.info(f"从 {skills_dir} 加载了 {count} 个技能")
         self._loaded = True
-        return count
+        log.info(
+            f"扫描 {skills_dir}：新增 {len(added)}，更新 {len(updated)}，失败 {len(errors)}"
+        )
+        return {"added": added, "updated": updated, "errors": errors}
+
+    async def load_skills_from_dir(self, skills_dir: str | Path) -> int:
+        """启动时加载技能目录，返回成功注册的数量。"""
+        result = await self.reload_skills(skills_dir)
+        return len(result["added"]) + len(result["updated"])
 
 
 # 全局单例
