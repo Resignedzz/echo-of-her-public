@@ -564,6 +564,19 @@
             </div>
             <div id="toolList"></div>
             <div id="toolNote" style="font-size:0.68rem;color:var(--text-secondary);margin-top:4px;"></div>
+
+            <div style="font-size:0.72rem;color:var(--text-secondary);margin:14px 0 4px;font-weight:600;">MCP 工具服务器</div>
+            <div style="font-size:0.66rem;color:var(--text-secondary);margin-bottom:6px;line-height:1.4;">
+              命令只在本机启动，不自动下载；安装前请确认来源可信。工具会以 <code>mcp.名称.工具</code> 出现在上方列表。
+            </div>
+            <div id="mcpServers"></div>
+            <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
+              <input id="mcpName" placeholder="名称" style="width:88px;padding:4px 6px;border-radius:6px;border:1px solid var(--border-color);background:transparent;color:var(--text-primary);font-size:0.7rem;">
+              <input id="mcpCommand" placeholder="命令，如 npx" style="width:110px;padding:4px 6px;border-radius:6px;border:1px solid var(--border-color);background:transparent;color:var(--text-primary);font-size:0.7rem;">
+              <input id="mcpArgs" placeholder="参数（空格分隔）" style="flex:1;min-width:160px;padding:4px 6px;border-radius:6px;border:1px solid var(--border-color);background:transparent;color:var(--text-primary);font-size:0.7rem;">
+              <button id="mcpAddBtn" style="font-size:0.68rem;padding:4px 12px;border-radius:6px;border:1px solid var(--border-color);background:transparent;color:var(--text-secondary);cursor:pointer;">安装</button>
+            </div>
+            <div id="mcpNote" style="font-size:0.68rem;color:var(--text-secondary);margin-top:4px;"></div>
           </div>
 
           <!-- Learning Feed（学习系统 P2） -->
@@ -602,7 +615,7 @@
 <script defer src="/web/chat.js?v=30"></script>
 <script defer src="/web/memory.js?v=2"></script>
 <script defer src="/web/persona.js?v=2"></script>
-<script defer src="/web/settings.js?v=10"></script>
+<script defer src="/web/settings.js?v=11"></script>
 <script defer src="/web/pet-page.js?v=8"></script>
 <script>
 // ── Window controls (via preload bridge) ──

@@ -10,6 +10,8 @@ window.initSettingsPage = function() {
   loadCapabilities();
   bindReloadSkills();
   loadTools();
+  loadMcpServers();
+  bindMcpAdd();
   loadLearningFeed();
   loadSttHotwords();
 };
@@ -35,6 +37,125 @@ function bindReloadSkills() {
       await loadTools();
     } catch (e) {
       if (note) note.textContent = '扫描失败：' + e.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  });
+}
+
+// ── MCP 工具服务器（stdio） ──
+async function loadMcpServers() {
+  const box = document.getElementById('mcpServers');
+  if (!box) return;
+  try {
+    const r = await fetch('/api/mcp/servers');
+    const d = await r.json();
+    box.innerHTML = '';
+    const servers = d.servers || [];
+    if (!servers.length) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'font-size:0.68rem;color:var(--text-secondary);';
+      empty.textContent = '还没有安装 MCP 服务器';
+      box.appendChild(empty);
+    }
+    servers.forEach(s => box.appendChild(mcpServerRow(s)));
+  } catch (e) {
+    box.textContent = '读取失败：' + e.message;
+  }
+}
+
+function _mcpBtn(text, onClick) {
+  const b = document.createElement('button');
+  b.textContent = text;
+  b.style.cssText = 'font-size:0.66rem;padding:2px 8px;border-radius:6px;border:1px solid var(--border-color);background:transparent;color:var(--text-secondary);cursor:pointer;flex:none;';
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function mcpServerRow(s) {
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px dashed var(--border-color);opacity:' + (s.enabled ? '1' : '0.5');
+
+  const info = document.createElement('div');
+  info.style.cssText = 'flex:1;min-width:0;';
+  const name = document.createElement('div');
+  name.style.cssText = 'font-size:0.72rem;font-weight:600;';
+  name.textContent = `${s.name} · ${(s.tools || []).length} 个工具`;
+  const meta = document.createElement('div');
+  meta.style.cssText = 'font-size:0.64rem;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+  meta.textContent = s.last_error || `${s.command} ${(s.args || []).join(' ')}`;
+  info.append(name, meta);
+
+  const toggle = _mcpBtn(s.enabled ? '停用' : '启用', async () => {
+    await fetch(`/api/mcp/servers/${encodeURIComponent(s.name)}/enabled`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !s.enabled }),
+    });
+    await loadMcpServers();
+    await loadTools();
+  });
+
+  const refresh = _mcpBtn('刷新', async () => {
+    const note = document.getElementById('mcpNote');
+    if (note) note.textContent = '正在连接…';
+    const r = await fetch(`/api/mcp/servers/${encodeURIComponent(s.name)}/refresh`, { method: 'POST' });
+    const d = await r.json();
+    if (note) {
+      note.textContent = d.ok
+        ? `已刷新：${(d.server.tools || []).length} 个工具`
+        : ('刷新失败：' + (d.detail || r.status));
+    }
+    await loadMcpServers();
+    await loadTools();
+  });
+
+  const del = _mcpBtn('卸载', async () => {
+    if (!confirm(`卸载 MCP 服务器「${s.name}」？`)) return;
+    await fetch(`/api/mcp/servers/${encodeURIComponent(s.name)}`, { method: 'DELETE' });
+    await loadMcpServers();
+    await loadTools();
+  });
+
+  row.append(info, toggle, refresh, del);
+  return row;
+}
+
+function bindMcpAdd() {
+  const btn = document.getElementById('mcpAddBtn');
+  if (!btn || btn.dataset.bound) return;
+  btn.dataset.bound = '1';
+  btn.addEventListener('click', async () => {
+    const note = document.getElementById('mcpNote');
+    const name = (document.getElementById('mcpName').value || '').trim();
+    const command = (document.getElementById('mcpCommand').value || '').trim();
+    const args = (document.getElementById('mcpArgs').value || '').trim()
+      .split(/\s+/).filter(Boolean);
+    if (!name || !command) {
+      if (note) note.textContent = '名称和命令不能为空';
+      return;
+    }
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '安装中…';
+    try {
+      const r = await fetch('/api/mcp/servers', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, command, args }),
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        if (note) note.textContent = '安装失败：' + (d.detail || r.status);
+        return;
+      }
+      if (note) note.textContent = `已安装：发现 ${(d.server.tools || []).length} 个工具`;
+      document.getElementById('mcpName').value = '';
+      document.getElementById('mcpCommand').value = '';
+      document.getElementById('mcpArgs').value = '';
+      await loadMcpServers();
+      await loadTools();
+    } catch (e) {
+      if (note) note.textContent = '安装失败：' + e.message;
     } finally {
       btn.disabled = false;
       btn.textContent = old;

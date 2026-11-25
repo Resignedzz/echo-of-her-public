@@ -169,6 +169,8 @@ async def lifespan(app: FastAPI):
     print(f"  Skills loaded: {skill_count}")
     print(f"  {'─'*30}\n")
     yield
+    from . import mcp_client
+    await mcp_client.close_all()
     await learning_scheduler.stop()
     if emotion_task is not None:
         emotion_task.cancel()
@@ -1037,6 +1039,57 @@ async def api_tool_enabled(name: str, req: ToolToggleReq):
     if not set_enabled(name, req.enabled):
         raise HTTPException(status_code=404, detail="tool not found")
     return {"ok": True, "tool": get_tool(name)}
+
+
+# ═══ MCP 外部工具服务器（stdio） ═══
+
+class McpServerReq(BaseModel):
+    name: str
+    command: str
+    args: list[str] = []
+    env: dict[str, str] = {}
+
+
+@app.get("/api/mcp/servers", summary="已安装的 MCP 服务器与发现到的工具")
+async def api_mcp_servers():
+    from . import mcp_client
+    return {"ok": True, "servers": mcp_client.list_servers()}
+
+
+@app.post("/api/mcp/servers", summary="安装 MCP 服务器（先连接成功再落库）")
+async def api_mcp_add(req: McpServerReq):
+    from . import mcp_client
+    try:
+        row = await mcp_client.add_server(req.name, req.command, req.args, req.env)
+    except mcp_client.McpError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, "server": row}
+
+
+@app.post("/api/mcp/servers/{name}/enabled", summary="启用/停用 MCP 服务器")
+async def api_mcp_enabled(name: str, req: ToolToggleReq):
+    from . import mcp_client
+    if not await mcp_client.set_enabled(name, req.enabled):
+        raise HTTPException(status_code=404, detail="server not found")
+    return {"ok": True, "enabled": req.enabled}
+
+
+@app.post("/api/mcp/servers/{name}/refresh", summary="重新连接并刷新工具清单")
+async def api_mcp_refresh(name: str):
+    from . import mcp_client
+    try:
+        row = await mcp_client.refresh(name)
+    except mcp_client.McpError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, "server": row}
+
+
+@app.delete("/api/mcp/servers/{name}", summary="卸载 MCP 服务器")
+async def api_mcp_delete(name: str):
+    from . import mcp_client
+    if not await mcp_client.remove_server(name):
+        raise HTTPException(status_code=404, detail="server not found")
+    return {"ok": True}
 
 
 # ═══ 技能成长 API ═══

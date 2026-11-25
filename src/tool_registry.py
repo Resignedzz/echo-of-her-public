@@ -15,9 +15,9 @@ import json
 import logging
 import time
 
-from . import db, tip_tracking
+from . import db, mcp_client, tip_tracking
 from .skills import skill_manager
-from .skills.base_skill import SkillContext
+from .skills.base_skill import SkillContext, SkillResult
 
 log = logging.getLogger(__name__)
 
@@ -57,24 +57,57 @@ def _entry(info: dict) -> dict:
         "capability": cfg.get("capability", ""),
         "enabled": name not in _disabled(),
         "health": health(name),
+        "source": "skill",
+        "server": "",
+    }
+
+
+def _mcp_entry(spec: dict) -> dict:
+    name = spec.get("name", "")
+    return {
+        "name": name,
+        "display_name": spec.get("display_name") or name,
+        "description": spec.get("description", ""),
+        "icon": "🔌",
+        "category": "mcp",
+        "params_schema": spec.get("params_schema") or {},
+        "timeout": 30.0,
+        "risk": "medium",
+        "grant_scope": "",
+        "capability": "",
+        "enabled": name not in _disabled(),
+        "health": health(name),
+        "source": "mcp",
+        "server": spec.get("server", ""),
     }
 
 
 def list_tools() -> list[dict]:
     """当前注册的所有工具，附带健康度。"""
-    return [_entry(info) for info in skill_manager.list_skills()]
+    tools = [_entry(info) for info in skill_manager.list_skills()]
+    try:
+        tools.extend(_mcp_entry(spec) for spec in mcp_client.list_tool_specs())
+    except Exception as e:
+        log.warning(f"[tools] MCP 工具清单读取失败（已忽略）: {e}")
+    return tools
 
 
 def get_tool(name: str) -> dict | None:
     for info in skill_manager.list_skills():
         if info.get("name") == name:
             return _entry(info)
+    try:
+        for spec in mcp_client.list_tool_specs():
+            if spec.get("name") == name:
+                return _mcp_entry(spec)
+    except Exception as e:
+        log.warning(f"[tools] MCP 工具查询失败（已忽略）: {e}")
     return None
 
 
 def set_enabled(name: str, enabled: bool) -> bool:
     """启用/停用工具；返回是否找到该工具。"""
-    if not skill_manager.get_skill(name):
+    if not get_tool(name):
         return False
     disabled = _disabled()
     if enabled:
@@ -174,6 +207,19 @@ async def invoke(name: str, params: dict | None = None, sid: str = "default",
     if missing:
         return _finish(name, sid, source, t0, params, False, "missing_param",
                        "缺少必填参数: " + ", ".join(missing))
+
+    if entry.get("source") == "mcp":
+        limit = timeout or entry.get("timeout") or 30.0
+        out = await mcp_client.invoke_tool(name, params, timeout=limit)
+        ok = bool(out.get("ok"))
+        result = SkillResult(
+            success=ok,
+            output=out.get("output") or "",
+            data=out.get("data") or {},
+            error=out.get("error") or "",
+        )
+        return _finish(name, sid, source, t0, params, ok,
+                       out.get("error_kind", ""), out.get("error", ""), result)
 
     ctx = SkillContext(user_input=_input_text(params), session_id=sid)
     token = tip_tracking.bind_turn(turn_id, sid, name) if turn_id else None

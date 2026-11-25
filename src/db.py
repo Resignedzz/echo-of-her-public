@@ -213,6 +213,19 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_capabilities_sid ON capabilities(sid, status);
 
         -- 工具调用审计（统一工具层：谁在什么入口调了什么、成没成、耗时多少）
+        -- MCP 外部工具服务器（stdio）：只存配置与最近一次发现的工具清单
+        CREATE TABLE IF NOT EXISTS mcp_servers (
+            name TEXT PRIMARY KEY,
+            command TEXT NOT NULL,
+            args TEXT NOT NULL DEFAULT '[]',
+            env TEXT NOT NULL DEFAULT '{}',
+            tools TEXT NOT NULL DEFAULT '[]',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            last_error TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS tool_invocations (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             sid TEXT DEFAULT '',
@@ -1556,6 +1569,112 @@ def tool_invocations_recent(tool=None, limit=20):
                 "SELECT * FROM tool_invocations ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+# ─── MCP 服务器配置 ────────────────────────────────────
+
+def _mcp_row(row) -> dict:
+    data = dict(row)
+    for key, default in (("args", []), ("env", {}), ("tools", [])):
+        try:
+            data[key] = json.loads(data.get(key) or "")
+        except Exception:
+            data[key] = default
+    data["enabled"] = bool(data.get("enabled"))
+    return data
+
+
+def mcp_server_upsert(name, command, args, env=None, tools=None, enabled=True,
+                      last_error=""):
+    """新增或更新一个 MCP 服务器配置，返回该行。"""
+    conn = get_db()
+    now = time.time()
+    args_json = json.dumps(list(args or []), ensure_ascii=False)
+    env_json = json.dumps(dict(env or {}), ensure_ascii=False)
+    tools_json = json.dumps(list(tools or []), ensure_ascii=False)
+    try:
+        conn.execute(
+            "INSERT INTO mcp_servers "
+            "(name, command, args, env, tools, enabled, last_error, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(name) DO UPDATE SET command=excluded.command, "
+            "args=excluded.args, env=excluded.env, tools=excluded.tools, "
+            "enabled=excluded.enabled, last_error=excluded.last_error, "
+            "updated_at=excluded.updated_at",
+            (name, command, args_json, env_json, tools_json,
+             1 if enabled else 0, last_error or "", now, now),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM mcp_servers WHERE name=?", (name,)).fetchone()
+    finally:
+        conn.close()
+    return _mcp_row(row)
+
+
+def mcp_servers_list():
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT * FROM mcp_servers ORDER BY name").fetchall()
+        return [_mcp_row(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def mcp_server_get(name):
+    conn = get_db()
+    try:
+        row = conn.execute("SELECT * FROM mcp_servers WHERE name=?", (name,)).fetchone()
+    finally:
+        conn.close()
+    return _mcp_row(row) if row else None
+
+
+def mcp_server_set_enabled(name, enabled):
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            "UPDATE mcp_servers SET enabled=?, updated_at=? WHERE name=?",
+            (1 if enabled else 0, time.time(), name),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def mcp_server_set_tools(name, tools, last_error=""):
+    conn = get_db()
+    try:
+        conn.execute(
+            "UPDATE mcp_servers SET tools=?, last_error=?, updated_at=? WHERE name=?",
+            (json.dumps(list(tools or []), ensure_ascii=False), last_error or "",
+             time.time(), name),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def mcp_server_set_error(name, last_error):
+    conn = get_db()
+    try:
+        conn.execute(
+            "UPDATE mcp_servers SET last_error=?, updated_at=? WHERE name=?",
+            ((last_error or "")[:300], time.time(), name),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def mcp_server_delete(name):
+    conn = get_db()
+    try:
+        cur = conn.execute("DELETE FROM mcp_servers WHERE name=?", (name,))
+        conn.commit()
+        return cur.rowcount > 0
     finally:
         conn.close()
 
