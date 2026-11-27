@@ -592,6 +592,19 @@
   </main>
 </div>
 
+<!-- 升级用户首次启动：询问是否导入安装目录里的旧数据库 -->
+<div id="migrationModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.55);align-items:center;justify-content:center;">
+  <div style="max-width:360px;margin:20px;padding:22px;border-radius:16px;background:rgba(30,20,40,0.97);border:1px solid rgba(196,168,130,0.3);color:#eee;font-family:inherit;">
+    <h3 style="margin:0 0 10px;color:#c4a882;font-size:1rem;">检测到旧版本数据</h3>
+    <p id="migrationDesc" style="margin:0 0 18px;font-size:0.8rem;line-height:1.6;color:#bbb;"></p>
+    <div style="display:flex;gap:10px;justify-content:flex-end;">
+      <button id="migrationSkip" style="font-size:0.75rem;padding:6px 14px;border-radius:8px;border:1px solid var(--border-color);background:transparent;color:var(--text-secondary);cursor:pointer;">暂不导入</button>
+      <button id="migrationImport" style="font-size:0.75rem;padding:6px 14px;border-radius:8px;border:1px solid #c4a882;background:rgba(196,168,130,0.18);color:#e8d5b7;cursor:pointer;">导入旧数据</button>
+    </div>
+  </div>
+</div>
+<script defer src="/web/migration.js?v=1"></script>
+
 <!-- Three.js importmap -->
 <script type="importmap">
 {
@@ -615,7 +628,7 @@
 <script defer src="/web/chat.js?v=30"></script>
 <script defer src="/web/memory.js?v=2"></script>
 <script defer src="/web/persona.js?v=2"></script>
-<script defer src="/web/settings.js?v=11"></script>
+<script defer src="/web/settings.js?v=12"></script>
 <script defer src="/web/pet-page.js?v=8"></script>
 <script>
 // ── Window controls (via preload bridge) ──

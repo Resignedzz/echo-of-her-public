@@ -30,7 +30,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Echo of Her",
-      "artifactName": "EchoOfHer-Setup-${version}.${ext}"
+      "artifactName": "EchoOfHer-Setup-${version}.${ext}",
+      "include": "build/installer.nsh"
     },
     "files": [
       "main.js",

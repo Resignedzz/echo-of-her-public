@@ -256,8 +256,12 @@ def _mask_key(key: str) -> str:
 
 
 def _persist_env(updates: dict):
-    """把配置写回 .env，保留其它行与注释。"""
-    env_path = BASE_DIR / ".env"
+    """把配置写回数据目录的 .env，保留其它行与注释。"""
+    env_path = app_config.DATA_DIR / ".env"
+    try:
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
     lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
     remaining = dict(updates)
     out = []
@@ -315,6 +319,55 @@ async def save_llm_settings(req: LLMSettingsRequest):
     llm.reload_config()
     await llm.reset_session()
     return {"ok": True, "backend": backend}
+
+
+# ─── 数据迁移（升级用户首次启动询问是否导入旧库） ──────
+
+@app.get("/api/migration/status", summary="检查是否存在可导入的旧数据库")
+async def migration_status():
+    legacy = app_config.LEGACY_DB_PATH
+    if not legacy or not Path(legacy).exists():
+        return {"pending": False}
+    if db.profile_get("migration_declined") == "1":
+        return {"pending": False}
+    if db.user_messages_total() > 0:
+        return {"pending": False}
+    return {
+        "pending": True,
+        "legacy_path": str(legacy),
+        "target_path": str(app_config.DB_PATH),
+        "size": Path(legacy).stat().st_size,
+    }
+
+
+@app.post("/api/migration/import", summary="导入旧数据库到当前数据目录")
+async def migration_import():
+    legacy = app_config.LEGACY_DB_PATH
+    if not legacy or not Path(legacy).exists():
+        raise HTTPException(404, "没有可导入的旧数据库")
+    backup = db.import_database(legacy)
+    db.init_db()  # 旧库可能缺少新版本新增的表
+    _cleanup_staged_legacy(legacy)
+    return {"ok": True, "backup": backup}
+
+
+def _cleanup_staged_legacy(legacy):
+    """导入成功后删除安装器暂存的副本；安装目录里的原始文件不动。"""
+    try:
+        legacy_path = Path(legacy).resolve()
+        staged_dir = (Path(app_config.DATA_DIR) / "legacy").resolve()
+        if legacy_path.parent != staged_dir:
+            return
+        for suffix in ("", "-wal", "-shm"):
+            Path(f"{legacy_path}{suffix}").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+@app.post("/api/migration/decline", summary="不再询问导入旧数据库")
+async def migration_decline():
+    db.profile_set("migration_declined", "1")
+    return {"ok": True}
 
 
 # ─── TTS ──────────────────────────────────────────────
@@ -1090,6 +1143,41 @@ async def api_mcp_delete(name: str):
     if not await mcp_client.remove_server(name):
         raise HTTPException(status_code=404, detail="server not found")
     return {"ok": True}
+
+
+class McpAliasReq(BaseModel):
+    aliases: list[str] = []
+    base_dir: str = ""
+
+
+@app.get("/api/mcp/aliases", summary="MCP 工具别名")
+async def api_mcp_aliases():
+    from . import mcp_client
+    return {"ok": True, "aliases": mcp_client.tool_aliases()}
+
+
+@app.post("/api/mcp/tools/{name}/alias", summary="设置工具别名与路径基准目录")
+async def api_mcp_tool_alias(name: str, req: McpAliasReq):
+    from pathlib import Path
+    from . import db, mcp_client
+    from .tool_registry import get_tool
+    if not get_tool(name):
+        raise HTTPException(status_code=404, detail="tool not found")
+    aliases = [a.strip()[:20] for a in req.aliases if a.strip()][:10]
+    base = (req.base_dir or "").strip()
+    if base:
+        path = Path(base)
+        if not path.is_dir():
+            raise HTTPException(status_code=400, detail="base_dir 不存在或不是目录")
+        base = str(path.resolve())
+    db.mcp_alias_upsert(name, aliases, base)
+    return {"ok": True, "tool": name, "aliases": aliases, "base_dir": base}
+
+
+@app.delete("/api/mcp/tools/{name}/alias", summary="删除工具别名")
+async def api_mcp_tool_alias_delete(name: str):
+    from . import db
+    return {"ok": True, "deleted": db.mcp_alias_delete(name)}
 
 
 # ═══ 技能成长 API ═══

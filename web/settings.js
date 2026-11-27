@@ -548,6 +548,35 @@ async function loadTools() {
       };
       head.appendChild(name);
       head.appendChild(id);
+      if (t.source === 'mcp') {
+        const aliasBtn = document.createElement('button');
+        aliasBtn.textContent = '别名';
+        aliasBtn.style.cssText = 'font-size:0.66rem;padding:1px 8px;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--text-secondary);cursor:pointer;';
+        aliasBtn.onclick = async () => {
+          const input = prompt(`给「${t.display_name || t.name}」设置中文别名（逗号分隔）`, '');
+          if (input === null) return;
+          const aliases = input.split(/[,，]/).map(x => x.trim()).filter(Boolean);
+          let baseDir = '';
+          const keys = Object.keys(t.params_schema || {}).map(k => k.toLowerCase());
+          if (keys.some(k => ['path', 'file', 'filename', 'dir', 'directory'].includes(k))) {
+            const dir = prompt('路径基准目录（可留空；相对路径会基于它解析）', '');
+            if (dir === null) return;
+            baseDir = dir.trim();
+          }
+          try {
+            const r = await fetch('/api/mcp/tools/' + encodeURIComponent(t.name) + '/alias', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ aliases, base_dir: baseDir }),
+            });
+            const d = await r.json();
+            alert(d.ok ? '别名已保存' : ('保存失败：' + (d.detail || r.status)));
+          } catch (e) {
+            alert('保存失败：' + e.message);
+          }
+        };
+        head.appendChild(aliasBtn);
+      }
       head.appendChild(btn);
 
       const desc = document.createElement('div');

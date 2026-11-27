@@ -268,6 +268,11 @@ def list_servers() -> list[dict]:
     return [_row_public(r) for r in db.mcp_servers_list()]
 
 
+def tool_aliases() -> dict:
+    """工具别名与路径基准目录，按完整工具名索引。"""
+    return db.mcp_aliases_map()
+
+
 def list_tool_specs() -> list[dict]:
     """所有已启用服务器的工具（来自最近一次发现结果，不启动进程）。"""
     specs = []

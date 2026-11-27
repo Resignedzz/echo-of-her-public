@@ -3,6 +3,7 @@ Echo of Her — 数据层（SQLite）
 """
 import json
 import time
+from pathlib import Path
 
 import sqlite3
 
@@ -214,6 +215,14 @@ def init_db():
 
         -- 工具调用审计（统一工具层：谁在什么入口调了什么、成没成、耗时多少）
         -- MCP 外部工具服务器（stdio）：只存配置与最近一次发现的工具清单
+        -- MCP 工具别名与路径基准目录（让中文请求也能匹配、参数可解析）
+        CREATE TABLE IF NOT EXISTS mcp_tool_aliases (
+            tool TEXT PRIMARY KEY,
+            aliases TEXT NOT NULL DEFAULT '[]',
+            base_dir TEXT NOT NULL DEFAULT '',
+            updated_at REAL NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS mcp_servers (
             name TEXT PRIMARY KEY,
             command TEXT NOT NULL,
@@ -852,6 +861,58 @@ def stats_get(session_id):
         "first_message": first["ts"] if first else None,
         "last_message": last["ts"] if last else None,
     }
+
+
+def messages_total():
+    """当前库的消息总数（升级迁移判定用；表不存在时视为 0）。"""
+    conn = get_db()
+    try:
+        row = conn.execute("SELECT COUNT(*) AS c FROM messages").fetchone()
+        return int(row["c"] or 0)
+    except sqlite3.OperationalError:
+        return 0
+    finally:
+        conn.close()
+
+
+def user_messages_total():
+    """当前库的用户消息数（首启自动问候不算，避免误判"已有数据"）。"""
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT COUNT(*) AS c FROM messages WHERE role='user'"
+        ).fetchone()
+        return int(row["c"] or 0)
+    except sqlite3.OperationalError:
+        return 0
+    finally:
+        conn.close()
+
+
+def import_database(legacy_path):
+    """用旧库整库覆盖当前库（覆盖前先把现有库复制备份）。
+
+    使用 SQLite backup API，自动处理 WAL 内容；返回备份路径，无备份时为空串。
+    """
+    legacy = Path(legacy_path)
+    if not legacy.exists():
+        raise FileNotFoundError(f"旧数据库不存在: {legacy}")
+    target = Path(DB_PATH)
+    backup = ""
+    if target.exists() and target.stat().st_size > 0:
+        backup = f"{target}.bak-{int(time.time())}"
+        for suffix in ("", "-wal", "-shm"):
+            src = Path(f"{target}{suffix}")
+            if src.exists():
+                Path(f"{backup}{suffix}").write_bytes(src.read_bytes())
+    src_conn = sqlite3.connect(str(legacy))
+    dst_conn = sqlite3.connect(str(target))
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+    return backup
 
 
 # ─── Prompt Metrics（人格蒸馏 Step 0 基线） ────────────
@@ -1677,6 +1738,54 @@ def mcp_server_delete(name):
         return cur.rowcount > 0
     finally:
         conn.close()
+
+
+# ─── MCP 工具别名 ──────────────────────────────────────
+
+def mcp_alias_upsert(tool, aliases, base_dir=""):
+    conn = get_db()
+    try:
+        conn.execute(
+            "INSERT INTO mcp_tool_aliases (tool, aliases, base_dir, updated_at) "
+            "VALUES (?,?,?,?) ON CONFLICT(tool) DO UPDATE SET "
+            "aliases=excluded.aliases, base_dir=excluded.base_dir, "
+            "updated_at=excluded.updated_at",
+            (tool, json.dumps(list(aliases or []), ensure_ascii=False),
+             base_dir or "", time.time()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def mcp_alias_delete(tool):
+    conn = get_db()
+    try:
+        cur = conn.execute("DELETE FROM mcp_tool_aliases WHERE tool=?", (tool,))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def mcp_aliases_map():
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT * FROM mcp_tool_aliases").fetchall()
+    finally:
+        conn.close()
+    out = {}
+    for row in rows:
+        data = dict(row)
+        try:
+            aliases = json.loads(data.get("aliases") or "[]")
+        except Exception:
+            aliases = []
+        out[data["tool"]] = {
+            "aliases": [a for a in aliases if isinstance(a, str) and a.strip()],
+            "base_dir": data.get("base_dir") or "",
+        }
+    return out
 
 
 def tool_invocation_stats(days=7):

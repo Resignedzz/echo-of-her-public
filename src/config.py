@@ -2,25 +2,112 @@
 Echo of Her — 配置（唯一来源）
 """
 import os
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# 自动加载 .env（如果存在）
-_env_file = BASE_DIR / ".env"
-if _env_file.exists():
-    for line in _env_file.read_text(encoding="utf-8").splitlines():
+
+# ─── 数据目录解析 ──────────────────────────────────────
+# 开发态（从项目根目录运行）沿用项目目录；安装态把可变数据（数据库、.env）放到
+# 用户目录，避免覆盖安装/升级时清掉记忆与配置。
+
+def is_packaged(base_dir=None, executable=None):
+    """安装态判定：Python 运行时位于 <base>/runtime 下，或存在安装说明标记文件。"""
+    base = Path(base_dir or BASE_DIR)
+    exe = Path(executable or sys.executable).resolve()
+    runtime = (base / "runtime").resolve()
+    if exe == runtime or runtime in exe.parents:
+        return True
+    return (base / "首次使用说明.txt").exists()
+
+
+def resolve_data_dir(base_dir=None, packaged=None, appdata=None):
+    """解析可变数据目录：显式环境变量 > 安装态用户目录 > 开发态项目目录。"""
+    override = os.getenv("ECHO_DATA_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    base = Path(base_dir or BASE_DIR)
+    if packaged is None:
+        packaged = is_packaged(base)
+    if not packaged:
+        return base
+    appdata = appdata if appdata is not None else os.getenv("APPDATA")
+    if appdata:
+        return Path(appdata) / "echo-of-her"
+    return Path.home() / ".echo-of-her"
+
+
+def resolve_db_path(base_dir=None, data_dir=None, packaged=None):
+    """解析数据库路径：ECHO_DB_PATH > 安装态数据目录 > 开发态项目目录。"""
+    override = os.getenv("ECHO_DB_PATH", "").strip()
+    if override:
+        return Path(override).expanduser()
+    base = Path(base_dir or BASE_DIR)
+    if packaged is None:
+        packaged = is_packaged(base)
+    if not packaged:
+        return base / "echo.db"
+    data = Path(data_dir) if data_dir else resolve_data_dir(base_dir=base, packaged=True)
+    return data / "echo.db"
+
+
+def _read_env_file(path):
+    """读取 .env 为字典（忽略注释与空行）。"""
+    data = {}
+    path = Path(path)
+    if not path.exists():
+        return data
+    for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if "=" not in line:
+        if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
         key = key.strip()
-        value = value.strip().strip('"').strip("'")
+        if key:
+            data[key] = value.strip().strip('"').strip("'")
+    return data
+
+
+def _load_env():
+    """加载 .env：项目目录（开发/老安装）→ 数据目录（用户配置，后者覆盖前者）。"""
+    merged = {}
+    for candidate in (BASE_DIR / ".env", DATA_DIR / ".env"):
+        merged.update(_read_env_file(candidate))
+    for key, value in merged.items():
         if key not in os.environ:
             os.environ[key] = value
-DB_PATH = BASE_DIR / "echo.db"
+
+
+PACKAGED = is_packaged()
+DATA_DIR = resolve_data_dir(packaged=PACKAGED)
+DB_PATH = resolve_db_path(packaged=PACKAGED, data_dir=DATA_DIR)
+try:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
+
+_load_env()
+
+# 升级前旧库位置。优先安装目录（覆盖安装前的原始位置），其次是安装器在覆盖前
+# 搬到用户目录的暂存副本（%APPDATA%\echo-of-her\legacy\echo.db）。
+# 仅给出路径，是否导入由前端弹窗询问，不自动复制。
+def resolve_legacy_db_path(base_dir=None, data_dir=None, db_path=None):
+    base = Path(base_dir or BASE_DIR)
+    data = Path(data_dir or DATA_DIR)
+    current = Path(db_path or DB_PATH).resolve()
+    for candidate in (base / "echo.db", data / "legacy" / "echo.db"):
+        try:
+            resolved = candidate.resolve()
+            if resolved != current and resolved.exists():
+                return resolved
+        except OSError:
+            continue
+    return None
+
+
+LEGACY_DB_PATH = resolve_legacy_db_path() if PACKAGED else None
+
 ASSETS_DIR = BASE_DIR / "assets"
 VOICE_SAMPLES_DIR = ASSETS_DIR / "voice_samples"
 

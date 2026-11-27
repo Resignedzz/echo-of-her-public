@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import time
+from pathlib import Path
 
 from .. import db, llm
 from . import skill_manager
@@ -419,13 +420,65 @@ def _spec_score(spec: dict, message: str) -> int:
     return score
 
 
-def _infer_params(spec: dict, message: str) -> dict | None:
-    """只处理能确定的参数；有必填项推不出来就放弃，不猜。"""
+MCP_PATH_KEYS = {"path", "file", "filename", "filepath", "dir", "directory",
+                 "destination", "dest", "source", "src"}
+MCP_CONTENT_KEYS = {"content", "body"}
+_PATH_RE = re.compile(
+    r"[A-Za-z]:\\[^\s，。；、\"」]+"
+    r"|[\w\u4e00-\u9fff-]+\.(?:md|txt|json|log|csv|py|html|yaml|yml)"
+)
+_QUOTE_RE = re.compile(r"[「“\"']([^」”\"']{1,500})[」”\"']")
+_NUM_RE = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _quoted(message: str) -> list[str]:
+    return _QUOTE_RE.findall(message or "")
+
+
+def _strip_alias(message: str, aliases: list[str]) -> str:
+    text = message or ""
+    for alias in aliases:
+        if alias:
+            text = text.replace(alias, " ")
+    return re.sub(r"\s+", " ", text).strip(" ，。：:、")
+
+
+def _resolve_path(raw: str, base_dir: str) -> str | None:
+    if not raw:
+        return None
+    path = Path(raw)
+    if path.is_absolute():
+        target = path.resolve()
+    else:
+        if not base_dir:
+            return None
+        target = (Path(base_dir) / raw).resolve()
+    if base_dir:
+        base = Path(base_dir).resolve()
+        try:
+            target.relative_to(base)
+        except ValueError:
+            return None
+    return str(target)
+
+
+def _extract_params(spec: dict, message: str, cfg: dict) -> dict | None:
+    """从一句话里抽取能确定的参数；缺一个必填项就放弃，不猜。"""
     schema = spec.get("params_schema") or {}
+    aliases = cfg.get("aliases") or []
+    base_dir = cfg.get("base_dir") or ""
+    quotes = _quoted(message)
+    quoted_text = quotes[0] if quotes else ""
+    stripped = _strip_alias(message, aliases)
+    paths = _PATH_RE.findall(message or "")
+    numbers = _NUM_RE.findall(message or "")
+    num_i = 0
     params = {}
     for key, item in schema.items():
         if not isinstance(item, dict) or not item.get("required"):
             continue
+        lower = key.lower()
+        typ = item.get("type", "string")
         enum = item.get("enum")
         if isinstance(enum, list) and enum:
             matched = next(
@@ -435,22 +488,61 @@ def _infer_params(spec: dict, message: str) -> dict | None:
                 return None
             params[key] = matched
             continue
-        if item.get("type", "string") in ("string", None) and key.lower() in MCP_QUERY_KEYS:
-            params[key] = message.strip()
+        if lower in MCP_PATH_KEYS:
+            raw = paths.pop(0) if paths else ""
+            resolved = _resolve_path(raw, base_dir)
+            if resolved is None and base_dir and not raw:
+                resolved = str(Path(base_dir).resolve())
+            if resolved is None:
+                return None
+            params[key] = resolved
+            continue
+        if lower in MCP_CONTENT_KEYS:
+            if not quoted_text:
+                return None
+            params[key] = quoted_text
+            continue
+        if lower in MCP_QUERY_KEYS:
+            params[key] = quoted_text or stripped or message.strip()
+            continue
+        if typ in ("number", "integer"):
+            if num_i >= len(numbers):
+                return None
+            value = numbers[num_i]
+            num_i += 1
+            params[key] = int(float(value)) if typ == "integer" else float(value)
+            continue
+        if typ == "boolean":
+            low = message.lower()
+            if "关" in message or "false" in low:
+                params[key] = False
+            elif "开" in message or "true" in low:
+                params[key] = True
+            else:
+                return None
             continue
         return None
     return params
 
 
-def _match_mcp(message: str, specs: list[dict]) -> dict | None:
+def _alias_score(spec: dict, message: str, aliases: dict) -> int:
+    cfg = aliases.get(spec.get("name", "")) or {}
+    return sum(12 for a in cfg.get("aliases") or []
+               if a and len(a) >= 2 and a in message)
+
+
+def _match_mcp(message: str, specs: list[dict],
+               aliases: dict | None = None) -> dict | None:
     msg = (message or "").strip()
     if not specs or len(msg) < 3:
         return None
+    aliases = aliases or {}
     ranked = sorted(
-        ((_spec_score(spec, msg), spec) for spec in specs), key=lambda x: -x[0]
+        ((_spec_score(spec, msg) + _alias_score(spec, msg, aliases), spec)
+         for spec in specs), key=lambda x: -x[0]
     )
     best_score, best = ranked[0]
-    # 没有明确的名字命中时，必须命中动作线索才继续
+    # 没有名字/别名命中时，必须命中动作线索才继续
     if best_score < 8 and not _mcp_gate(msg):
         return None
     threshold = MCP_SINGLE_THRESHOLD if len(ranked) == 1 else MCP_MULTI_THRESHOLD
@@ -459,7 +551,8 @@ def _match_mcp(message: str, specs: list[dict]) -> dict | None:
     if len(ranked) > 1 and ranked[1][0] == best_score:
         log.info(f"[router] MCP 工具分数并列，跳过（{best_score}）")
         return None
-    params = _infer_params(best, msg)
+    cfg = aliases.get(best.get("name", "")) or {}
+    params = _extract_params(best, msg, cfg)
     if params is None:
         log.info(f"[router] MCP 参数无法确定，跳过: {best.get('name')}")
         return None
@@ -592,7 +685,12 @@ async def route_and_run(sid: str, message: str, turn_id: str | None = None) -> d
             mcp_specs = []
             log.warning(f"[router] MCP 工具清单读取失败（已忽略）: {e}")
         if mcp_specs:
-            pick = _match_mcp(message, mcp_specs)
+            try:
+                from .. import mcp_client
+                mcp_aliases = mcp_client.tool_aliases()
+            except Exception:
+                mcp_aliases = {}
+            pick = _match_mcp(message, mcp_specs, mcp_aliases)
             if pick:
                 routed = await _route_mcp(sid, pick, t0)
                 if routed:
