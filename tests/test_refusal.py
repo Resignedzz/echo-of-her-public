@@ -42,6 +42,16 @@ def test_stance_block_only_quotes_relevant_evidence(temp_db):
     assert {"fact", "limit"} <= types
 
 
+def test_request_phrase_covers_bare_imperatives(temp_db):
+    # 线上回归：「查询今天银川到北京的车票」这类直接祈使句也是请求
+    assert refusal.request_phrase("查询今天银川到北京的车票")
+    assert refusal.request_phrase("查一下明天天气")
+    assert refusal.request_phrase("订一张周五的票")
+    # 陈述句里的动词不算请求
+    assert refusal.request_phrase("我今天买了菜") == ""
+    assert refusal.request_phrase("我查过了，没问题") == ""
+
+
 def test_stance_block_quotes_relevant_persona(temp_db):
     sid = "m5-persona"
     _seed(sid)

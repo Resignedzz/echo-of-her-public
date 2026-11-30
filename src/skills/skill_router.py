@@ -42,7 +42,7 @@ def _journal(sid: str, ok: bool, summary: str, skill: str = "") -> None:
 
 MIN_CONFIDENCE = 0.65      # 低于此置信度一律不动手
 CLASSIFY_TIMEOUT = 5.0     # 意图判定超时（秒）
-MAX_INJECT_CHARS = 1200    # 注入参考资料的最大长度
+MAX_INJECT_CHARS = 2400    # 注入参考资料的最大长度（表格化结果需要更多空间）
 WRITER_DELIVERY_RULES = (
     " 用户要求整理/总结时，直接交付整理结果；不要说“你已经整理好了”或评价用户的整理成果，"
     "也不要在结果后追问用途或询问是否继续。"
@@ -238,6 +238,32 @@ def _previous_user_message(sid: str, current: str) -> str:
     return ""
 
 
+def _last_assistant_text(sid: str) -> str:
+    """本轮之前最近一条助手回复。"""
+    for m in reversed(db.messages_load_recent(sid, limit=6)):
+        if m.get("role") == "assistant":
+            return (m.get("content") or "").strip()
+    return ""
+
+
+# 助手上一条回复里出现这些词，才算"上一轮确实没答好"
+FAIL_REPLY_CUES = ("失败", "没查到", "查不到", "查不了", "出错了", "拿不到",
+                   "帮不了", "帮不上", "没接通", "数据源没通", "没找到")
+
+
+def _previous_skill_failed(sid: str, skill: str, ran_at: float) -> bool:
+    """上一轮是否真有失败证据：有成功结果的轮次被重复提问，不算失败。"""
+    if skill.startswith(("capability:", "mcp.")):
+        for row in db.tool_invocations_recent(tool=skill, limit=3):
+            if (row.get("created_at") or 0) >= (ran_at or 0):
+                return not bool(row.get("ok"))
+        return False
+    text = _last_assistant_text(sid)
+    if not text:
+        return True  # 上一轮没有任何回复，视为失败
+    return any(c in text for c in FAIL_REPLY_CUES)
+
+
 def mark_reask(sid: str, message: str) -> None:
     """用户重问上一轮技能问题时，补一条失败留痕（与否定归因并列）。"""
     if not message or any(c in message for c in REJECT_CUES):
@@ -261,6 +287,9 @@ def mark_reask(sid: str, message: str) -> None:
             return
         skill = last.get("input_range", "")
         score = reask_score(prev, message)
+        if not _previous_skill_failed(sid, skill, last.get("ran_at") or 0):
+            log.info(f"[router] 用户重问，但上一轮 {skill} 无失败证据，不记失败（相似度 {score:.2f}）")
+            return
         db.learning_journal_save(
             sid, "route", "fail", skill,
             f"用户重问（相似度 {score:.2f}），归因上一轮 {skill}", 0,
@@ -603,18 +632,30 @@ def _format_capability_output(cap: dict, out: dict) -> str:
     lines = [f"[{name} · {source} · {flag}]"]
     data = out.get("data") or {}
     results = data.get("results") if isinstance(data.get("results"), list) else []
-    for i, item in enumerate(results[:5], 1):
-        if not isinstance(item, dict):
-            continue
-        title = (item.get("title") or "").strip()
-        snippet = (item.get("snippet") or "").strip()[:120]
-        url = (item.get("url") or "").strip()
-        line = f"{i}. {title}"
-        if snippet:
-            line += f"：{snippet}"
-        if url:
-            line += f"（{url}）"
-        lines.append(line)
+    trains = data.get("trains") if isinstance(data.get("trains"), list) else []
+    table = ""
+    if trains:
+        try:
+            from .. import ticket_extract
+            table = ticket_extract.format_markdown(trains)
+        except Exception as e:
+            log.warning(f"[router] 车次表格生成失败（已忽略）: {e}")
+    if table:
+        lines.append(table)
+        lines.append(f"（以上车次来自 {len(results)} 条公开检索结果，缺的字段标「—」。）")
+    else:
+        for i, item in enumerate(results[:5], 1):
+            if not isinstance(item, dict):
+                continue
+            title = (item.get("title") or "").strip()
+            snippet = (item.get("snippet") or "").strip()[:120]
+            url = (item.get("url") or "").strip()
+            line = f"{i}. {title}"
+            if snippet:
+                line += f"：{snippet}"
+            if url:
+                line += f"（{url}）"
+            lines.append(line)
     disclosure = out.get("disclosure")
     if disclosure:
         lines.append(f"边界：{disclosure}")
@@ -641,6 +682,8 @@ async def _route_capability(sid: str, message: str, cap: dict, t0: float) -> dic
 
     injection = (
         "\n\n### 参考资料（你刚刚调用已授权能力查到的只读结果；用它回答，别整段照搬。"
+        "如果资料里有 Markdown 表格，请原样保留表格，再配一两句说明，不要改写成流水账。"
+        "下面这些是已经查到的公开资料，不要说「查不了」「数据源没通」，也不要假装没查到；"
         "只读结果不代表实时库存或已完成交易；边界说明必须保留，"
         "不能声称已经查到实时余票，也不能说已经替用户下单。）\n"
         + output

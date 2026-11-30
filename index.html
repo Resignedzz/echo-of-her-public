@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Echo of Her</title>
-<link rel="stylesheet" href="/web/style.css?v=4">
+<link rel="stylesheet" href="/web/style.css?v=5">
 </head>
 
 <body>
@@ -625,10 +625,10 @@
 <script defer src="/web/mimic.js?v=32"></script>
 <script defer src="/web/setup.js?v=4"></script>
 <script defer src="/web/skill-system.js?v=1"></script>
-<script defer src="/web/chat.js?v=30"></script>
+<script defer src="/web/chat.js?v=31"></script>
 <script defer src="/web/memory.js?v=2"></script>
 <script defer src="/web/persona.js?v=2"></script>
-<script defer src="/web/settings.js?v=12"></script>
+<script defer src="/web/settings.js?v=13"></script>
 <script defer src="/web/pet-page.js?v=8"></script>
 <script>
 // ── Window controls (via preload bridge) ──
@@ -695,6 +695,8 @@ window.addEventListener('DOMContentLoaded', () => {
   const hd = document.getElementById('hd');
   const hdc = document.getElementById('hdc');
   document.getElementById('toggleHistory')?.addEventListener('click', () => {
+    // 关闭 3D 后聊天记录已是主界面，不再弹抽屉
+    if (document.querySelector('.chat-body')?.classList.contains('chat-flat')) return;
     hd?.classList.toggle('open');
   });
   hdc?.addEventListener('click', () => hd?.classList.remove('open'));

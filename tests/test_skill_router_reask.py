@@ -67,9 +67,9 @@ def temp_db(tmp_path, monkeypatch):
     return db
 
 
-def _seed_skill_turn(sid):
+def _seed_skill_turn(sid, reply="抱歉，我没查到相关资料，只翻到几个不相关的页面。"):
     db.messages_save(sid, "user", "帮我查一下 Python 3.13 的新特性")
-    db.messages_save(sid, "assistant", "我查到了一些资料……")
+    db.messages_save(sid, "assistant", reply)
     db.learning_journal_save(sid, "route", "skill", "researcher", "调用 researcher：5 条素材", 1)
 
 
@@ -111,3 +111,32 @@ def test_mark_reask_requires_previous_skill_run(temp_db):
     mark_reask(sid, "Python 3.13 的新特性有哪些")
     rows = db.learning_journal_list(sid=sid)
     assert not any(r["scope"] == "fail" for r in rows)
+
+
+def test_mark_reask_skips_when_previous_reply_succeeded(temp_db):
+    """线上回归：上一轮技能已正常回答，用户只是再问一遍，不能记成失败。"""
+    sid = "test-reask-success"
+    _seed_skill_turn(sid, reply="我查到了：Python 3.13 新增了 JIT、自由线程等特性。")
+    db.messages_save(sid, "user", "Python 3.13 的新特性有哪些")
+    mark_reask(sid, "Python 3.13 的新特性有哪些")
+    rows = db.learning_journal_list(sid=sid)
+    assert not any(r["scope"] == "fail" for r in rows)
+
+
+def test_mark_reask_capability_uses_invocation_outcome(temp_db):
+    """能力类：以工具调用结果为准，成功调用后的重复提问不记失败。"""
+    sid_ok = "test-reask-cap-ok"
+    db.messages_save(sid_ok, "user", "帮我查询今天银川到北京的车票")
+    db.learning_journal_save(sid_ok, "route", "skill", "capability:ticket.realtime", "已查到", 1)
+    db.tool_invocation_add(sid_ok, "capability:ticket.realtime", "capability", ok=True)
+    mark_reask(sid_ok, "查询银川到北京的车票")
+    assert not any(r["scope"] == "fail" for r in db.learning_journal_list(sid=sid_ok))
+
+    sid_fail = "test-reask-cap-fail"
+    db.messages_save(sid_fail, "user", "帮我查询今天银川到北京的车票")
+    db.learning_journal_save(sid_fail, "route", "skill", "capability:ticket.realtime", "空结果", 1)
+    db.tool_invocation_add(sid_fail, "capability:ticket.realtime", "capability",
+                           ok=False, error_kind="empty")
+    mark_reask(sid_fail, "查询银川到北京的车票")
+    fails = [r for r in db.learning_journal_list(sid=sid_fail) if r["scope"] == "fail"]
+    assert len(fails) == 1 and fails[0]["input_range"] == "capability:ticket.realtime"

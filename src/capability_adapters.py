@@ -34,6 +34,8 @@ AdapterFn = Callable[[str, dict], Awaitable[dict]]
 ADAPTERS: dict[str, AdapterFn] = {}
 _RATE: dict[tuple[str, str], list[float]] = defaultdict(list)
 DEFAULT_TIMEOUT = 20.0
+# 定向补检索至少要有这么多剩余预算，否则宁可只用首轮结果，避免整个调用超时
+MIN_RETRY_BUDGET = 6.0
 
 
 def register_adapter(name: str, fn: AdapterFn) -> None:
@@ -47,23 +49,27 @@ def list_adapters() -> list[str]:
 def match_granted(sid: str, message: str, min_hits: int = 2) -> dict | None:
     """在已授权且已装配适配器的能力里，找与这句话最相关的一项。
 
-    至少命中两个关键词才算，避免“票”“买”这类单字把闲聊误判成任务。
+    命中两个关键词，或命中任一多字关键词（「车票」「高铁」「外卖」这类
+    本身已足够具体），才算匹配；单个「票」「买」这类单字不单独触发，
+    避免把「发票怎么开」误判成票务查询。
     """
     if not message:
         return None
-    best, best_hits = None, 0
+    best, best_score = None, 0
     for cap in capability.list_capabilities(sid):
         if cap.get("status") != "granted":
             continue
         if not (cap.get("manifest") or {}).get("adapter"):
             continue
-        hits = sum(
-            1 for k in capability.keywords_for(cap.get("name", ""))
-            if k and k in message
-        )
-        if hits > best_hits:
-            best, best_hits = cap, hits
-    return best if best_hits >= min_hits else None
+        keywords = [k for k in capability.keywords_for(cap.get("name", "")) if k]
+        hits = sum(1 for k in keywords if k in message)
+        strong = any(len(k) >= 2 and k in message for k in keywords)
+        if hits < min_hits and not strong:
+            continue
+        score = hits + (2 if strong else 0)
+        if score > best_score:
+            best, best_score = cap, score
+    return best
 
 
 # ─── 内置适配器 ─────────────────────────────────────
@@ -79,7 +85,47 @@ async def _web_public_info(query: str, params: dict) -> dict:
     }
 
 
+async def _ticket_public_info(query: str, params: dict) -> dict:
+    """票务公开资料：检索 + 结构化整理，字段太稀时补一次定向检索。"""
+    from . import ticket_extract
+    from .skills.search_tools import web_search
+    limit = int(params.get("limit", 10))
+    budget = float(params.get("_budget") or DEFAULT_TIMEOUT)
+    started = time.monotonic()
+
+    resp = await web_search(query, limit=limit)
+    merged = ticket_extract.merge_results(
+        query, [r.to_dict() for r in resp.results])
+    trains = ticket_extract.extract_trains(merged)
+    source = resp.source
+
+    if ticket_extract.needs_more(trains):
+        remaining = budget - (time.monotonic() - started)
+        if remaining > MIN_RETRY_BUDGET:
+            extra_query = ticket_extract.targeted_query(query)
+            try:
+                extra = await asyncio.wait_for(
+                    web_search(extra_query, limit=limit),
+                    timeout=max(2.0, remaining - 1.0),
+                )
+            except Exception as e:  # 定向检索失败就沿用首轮结果
+                log.warning(f"[ticket] 定向检索失败（已忽略）: {e}")
+            else:
+                merged = ticket_extract.merge_results(
+                    query, [r.to_dict() for r in extra.results])
+                trains = ticket_extract.extract_trains(merged)
+                source = source or extra.source
+
+    return {
+        "query": query,
+        "source": source,
+        "results": merged,
+        "trains": trains,
+    }
+
+
 register_adapter("web_public_info", _web_public_info)
+register_adapter("ticket_public_info", _ticket_public_info)
 
 
 # ─── 调用 ──────────────────────────────────────────
@@ -169,11 +215,10 @@ async def invoke(name: str, params: dict | None = None,
                        f"适配器未注册: {adapter_name}", disclosure=disclosure,
                        realtime=realtime, source=source)
 
+    timeout = float(manifest.get("timeout") or DEFAULT_TIMEOUT)
+    params.setdefault("_budget", timeout)
     try:
-        data = await asyncio.wait_for(
-            fn(query, params),
-            timeout=float(manifest.get("timeout") or DEFAULT_TIMEOUT),
-        )
+        data = await asyncio.wait_for(fn(query, params), timeout=timeout)
     except asyncio.TimeoutError:
         return _finish(name, sid, t0, False, "timeout", "适配器执行超时",
                        disclosure=disclosure, realtime=realtime, source=source)

@@ -94,7 +94,7 @@ CATALOG = (
         "risk": "medium",
         "status": "missing",
         "manifest": {
-            "adapter": "web_public_info",
+            "adapter": "ticket_public_info",
             "data_source": "public_web",
             "auth": "none",
             "rate_limit": 6,
@@ -102,7 +102,7 @@ CATALOG = (
             "realtime": False,
             "disclosure": "这是公开资料检索，不是实时余票；购票请走官方渠道",
         },
-        "keywords": ("票", "余票", "车次", "高铁", "火车", "机票", "航班", "票价", "时刻"),
+        "keywords": ("票", "车票", "火车票", "高铁票", "飞机票", "余票", "车次", "高铁", "火车", "机票", "航班", "票价", "时刻"),
     },
     {
         "name": "booking.purchase",
@@ -158,7 +158,7 @@ _CAP_REPLY_CUES = (
 # 即使没命中 refusal_cue，这些也算能力型拒绝（比"不行"更具体）
 _STRONG_CAP_CUES = ("查不了", "查不到", "订不了", "买不了", "没有权限", "帮不上")
 
-MAX_PROMPT_CHARS = 420
+MAX_PROMPT_CHARS = 640
 
 
 def _parse_manifest(raw) -> dict:
@@ -190,7 +190,13 @@ def list_capabilities(sid: str = "") -> list[dict]:
             and v not in (None, "")
         })
         item["status"] = row.get("status") or item.get("status", "missing")
-        item["manifest"] = _parse_manifest(row.get("manifest")) or base_manifest
+        stored = _parse_manifest(row.get("manifest"))
+        merged_manifest = dict(base_manifest)
+        merged_manifest.update(stored)
+        # 适配器属于代码实现，旧数据里存过的 adapter 不覆盖新实现
+        if base_manifest.get("adapter"):
+            merged_manifest["adapter"] = base_manifest["adapter"]
+        item["manifest"] = merged_manifest
         merged[name] = item
     return sorted(
         merged.values(),
@@ -409,7 +415,11 @@ def build_capability_block(sid: str = "") -> str:
     """生成注入 prompt 的能力清单段；没有可用/缺失能力时返回空串。"""
     caps = list_capabilities(sid)
     available = [c["display_name"] for c in caps if c.get("status") == "available"]
-    granted = [c["display_name"] for c in caps if c.get("status") == "granted"]
+    granted = [c for c in caps if c.get("status") == "granted"]
+    granted_live = [c["display_name"] for c in granted
+                    if (c.get("manifest") or {}).get("adapter")]
+    granted_prep = [c["display_name"] for c in granted
+                    if not (c.get("manifest") or {}).get("adapter")]
     missing = [c["display_name"] for c in caps if c.get("status") == "missing"]
     pending = [c["display_name"] for c in caps if c.get("status") == "pending"]
     blocked = [c["display_name"] for c in caps if c.get("status") == "blocked"]
@@ -419,8 +429,10 @@ def build_capability_block(sid: str = "") -> str:
     lines = ["【你的能力清单】"]
     if available:
         lines.append("- 现在能做：" + "、".join(available[:8]))
-    if granted:
-        lines.append("- 已授权、正在补知识/接数据源：" + "、".join(granted[:6]))
+    if granted_live:
+        lines.append("- 已授权、可直接调用（只读公开资料）：" + "、".join(granted_live[:6]))
+    if granted_prep:
+        lines.append("- 已授权、还在接数据源：" + "、".join(granted_prep[:6]))
     if missing:
         lines.append("- 还没有、但可以申请：" + "、".join(missing[:8]))
     if pending:
@@ -433,7 +445,10 @@ def build_capability_block(sid: str = "") -> str:
         "也不要在没有数据源时编造实时结果。"
     )
     lines.append(
-        "「正在补知识/接数据源」的能力还没真正接通，不能声称已经能查到实时结果；"
+        "「已授权、可直接调用」的能力：本轮如果已经附上「参考资料」，必须基于资料回答，"
+        "保留边界说明（例如这是公开资料、不是实时余票、不代下单），不要说「查不了」「数据源没通」；"
+        "只有本轮没有参考资料时，才可以说明暂时查不到。"
+        "「已授权、还在接数据源」的能力还没真正接通，不能声称已经能查到实时结果；"
         "「授权也做不到」的事，坦白说限制，并给一个现在就能做到的替代陪伴，不要承诺申请。"
     )
 

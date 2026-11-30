@@ -486,12 +486,27 @@ document.querySelectorAll('.nav-item[data-page]').forEach(btn=>{
 });
 
 // ── 3D Panel Toggle ──
-document.getElementById('toggle3d')?.addEventListener('click',function(){
-  document.getElementById('scene3d-panel').classList.toggle('hidden');
-  this.classList.toggle('active');
+// 关闭 3D 后切换成纯文字聊天布局：聊天记录占满主区域，输入框留在底部
+const _scenePanel = document.getElementById('scene3d-panel');
+const _chatBody = document.querySelector('.chat-body');
+
+function _apply3dOff(off){
+  _scenePanel?.classList.toggle('hidden', off);
+  _chatBody?.classList.toggle('chat-flat', off);
+  document.getElementById('toggle3d')?.classList.toggle('active', !off);
+  if(!off) document.getElementById('hd')?.classList.remove('open');
   // Resize Three.js
   setTimeout(()=>window.dispatchEvent(new Event('resize')),400);
+}
+
+document.getElementById('toggle3d')?.addEventListener('click',function(){
+  const off = !_scenePanel?.classList.contains('hidden');
+  localStorage.setItem('eoh_3d_off', off ? '1' : '0');
+  _apply3dOff(off);
 });
+
+// 恢复上次选择
+if(localStorage.getItem('eoh_3d_off')==='1') _apply3dOff(true);
 
 // Voice select sync
 document.getElementById('voiceSelect')?.addEventListener('change',function(){
@@ -573,7 +588,7 @@ function addMsg(t,tp,isStreaming=false){
     headerHtml=`<div class="msg-header"><div class="msg-avatar">✦</div><span class="msg-name">${escapeHtml(name)}</span></div>`;
   }
 
-  m.innerHTML=headerHtml+`<div class="msg-body${isStreaming?' typing-cursor':''}">${escapeHtml(t)}</div><div class="tm">${gt()}</div>`;
+  m.innerHTML=headerHtml+`<div class="msg-body${isStreaming?' typing-cursor':''}">${renderMD(t)}</div><div class="tm">${gt()}</div>`;
   m.appendChild(createMsgActions(t,tp));
   msgsEl.appendChild(m);
   msgsEl.scrollTop=msgsEl.scrollHeight;
@@ -585,7 +600,7 @@ function updateStreamingMsg(el, text) {
   const body = el.querySelector('.msg-body');
   if (!body) return;
   // 增量渲染：只在文本变化时更新
-  const html = escapeHtml(text);
+  const html = renderMD(text);
   if (body._lastHtml !== html) {
     body.innerHTML = html;
     body._lastHtml = html;
@@ -596,7 +611,7 @@ function updateStreamingMsg(el, text) {
 function finalizeStreamingMsg(el,text){
   const body=el.querySelector('.msg-body');
   if(body){
-    body.innerHTML=escapeHtml(text);
+    body.innerHTML=renderMD(text);
     body.classList.remove('typing-cursor');
   }
   // Update actions with final text
@@ -912,6 +927,58 @@ if(_earlyDone){
 }
 
 function escapeHtml(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>')}
+
+// ── 轻量 Markdown 渲染：表格 / 列表 / 加粗 / 行内代码 / 链接 ──
+function _escMD(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function _inlineMD(s){
+  return s
+    .replace(/`([^`]+)`/g,'<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+}
+function renderMD(text){
+  const lines=(text||'').replace(/\r\n/g,'\n').split('\n');
+  const out=[]; let i=0;
+  const isRow=l=>/^\s*\|.*\|\s*$/.test(l);
+  const isSep=l=>/^\s*\|[\s:|-]+\|\s*$/.test(l)&&l.includes('-');
+  const cell=l=>_inlineMD(_escMD(l.trim()));
+  while(i<lines.length){
+    const line=lines[i];
+    if(isRow(line)&&i+1<lines.length&&isSep(lines[i+1])){
+      const head=line.split('|').slice(1,-1).map(cell);
+      i+=2; const rows=[];
+      while(i<lines.length&&isRow(lines[i])){
+        rows.push(lines[i].split('|').slice(1,-1).map(cell)); i++;
+      }
+      out.push('<div class="md-table-wrap"><table class="md-table"><thead><tr>'
+        +head.map(c=>`<th>${c}</th>`).join('')+'</tr></thead><tbody>'
+        +rows.map(r=>'<tr>'+r.map(c=>`<td>${c}</td>`).join('')+'</tr>').join('')
+        +'</tbody></table></div>');
+      continue;
+    }
+    if(/^\s*[-*]\s+/.test(line)){
+      const items=[];
+      while(i<lines.length&&/^\s*[-*]\s+/.test(lines[i])){
+        items.push('<li>'+cell(lines[i].replace(/^\s*[-*]\s+/,''))+'</li>'); i++;
+      }
+      out.push('<ul>'+items.join('')+'</ul>');
+      continue;
+    }
+    if(/^\s*\d+[.、]\s+/.test(line)){
+      const items=[];
+      while(i<lines.length&&/^\s*\d+[.、]\s+/.test(lines[i])){
+        items.push('<li>'+cell(lines[i].replace(/^\s*\d+[.、]\s+/,''))+'</li>'); i++;
+      }
+      out.push('<ol>'+items.join('')+'</ol>');
+      continue;
+    }
+    if(!line.trim()){ i++; continue; }
+    out.push('<p>'+cell(line)+'</p>');
+    i++;
+  }
+  return out.join('');
+}
+window.renderMD=renderMD;
 
 // ═══ Voice ═══
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;

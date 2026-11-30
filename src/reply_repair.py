@@ -29,6 +29,9 @@ OFFICIAL_DOMAIN_HINTS = (
 )
 OFFICIAL_SOURCE_SIGNALS = ("官方", "official", "documentation", "developer docs")
 OFFICIAL_REQUIRE_WORDS = ("官方来源", "官方文档", "官方链接", "官方出处")
+# 能力已取到公开资料，回复仍否认"查得到"时触发补救
+CAP_DENIAL_CUES = ("查不了", "查不到", "数据源没通", "没接上", "没接通",
+                   "拿不到", "帮不了", "帮不上")
 
 
 def _extract_first_code_block(text: str) -> str:
@@ -135,6 +138,37 @@ def repair_writer_listing(user_msg: str, reply: str) -> str:
     return "整理结果：\n" + "\n".join(f"{index}. {item}" for index, item in enumerate(items, start=1))
 
 
+def inject_capability_reference(messages: list[dict], reference: str) -> None:
+    """把能力查到的资料追加到本轮用户消息末尾（就地修改）。"""
+    if not reference:
+        return
+    tail = (
+        "\n\n（系统补充：下面是你已经查到的公开资料。回答必须直接引用其中具体信息，"
+        "并保留「不是实时余票、不代下单」的边界；不要说「查不了」「数据源没通」。）\n"
+        + reference
+    )
+    for i in range(len(messages) - 1, 0, -1):
+        if messages[i].get("role") == "user":
+            messages[i]["content"] += tail
+            return
+
+
+def repair_capability(skill_name: str, reference_output: str, reply: str) -> str:
+    """能力已查到资料，回复却仍说"查不了"时，把结果补回给用户。"""
+    if not (skill_name or "").startswith("capability:"):
+        return ""
+    if not any(cue in (reply or "") for cue in CAP_DENIAL_CUES):
+        return ""
+    lines = [
+        line.strip() for line in (reference_output or "").splitlines()
+        if re.match(r"^\d+\.\s", line.strip())
+    ]
+    if not lines:
+        return ""
+    return ("更正一下：我查到了这些公开资料（不是实时余票，购票请走官方渠道）：\n"
+            + "\n".join(lines[:3]))
+
+
 def repair_final_reply(
     skill_name: str, user_msg: str, reference_output: str, reply: str,
     skill_data: dict | None = None,
@@ -152,4 +186,8 @@ def repair_final_reply(
         source = repair_source(user_msg, reference_output, reply, skill_data)
         if source:
             additions.append(source)
+    if (skill_name or "").startswith("capability:"):
+        extra = repair_capability(skill_name, reference_output, reply)
+        if extra:
+            additions.append(extra)
     return "\n\n".join(additions).strip()

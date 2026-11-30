@@ -1,5 +1,50 @@
 """最终回复补救纯函数测试。"""
-from src.reply_repair import repair_final_reply
+from src.reply_repair import inject_capability_reference, repair_final_reply
+
+
+def test_capability_reference_goes_to_last_user_message():
+    messages = [
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "早"},
+        {"role": "assistant", "content": "早呀"},
+        {"role": "user", "content": "查询银川到北京的车票"},
+    ]
+    inject_capability_reference(messages, "1. 银川到北京火车票：二等座215元")
+
+    assert messages[3]["content"].startswith("查询银川到北京的车票")
+    assert "系统补充" in messages[3]["content"]
+    assert "银川到北京火车票" in messages[3]["content"]
+    assert messages[1]["content"] == "早"
+
+
+def test_empty_reference_leaves_messages_untouched():
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "问"}]
+    inject_capability_reference(messages, "")
+    assert messages[1]["content"] == "问"
+
+
+def test_capability_reply_denying_results_is_repaired():
+    """线上回归：能力已查到资料，回复仍说"查不了"，要把资料补回。"""
+    ref = (
+        "[票务信息查询 · public_web · 非实时]\n"
+        "1. 银川到北京火车票｜高铁时刻表：二等座215-896元（https://train.qunar.com/x）\n"
+        "2. 中国铁路12306网站：D1058 银川清河 14:24-20:42（https://kyfw.12306.cn/y）\n"
+        "边界：这是公开资料检索，不是实时余票；购票请走官方渠道"
+    )
+    reply = "我这边真的查不了实时车票呀，票务数据源还没接通。"
+
+    repair = repair_final_reply("capability:ticket.realtime", "查询银川到北京的车票", ref, reply)
+
+    assert "更正一下" in repair
+    assert "银川到北京火车票" in repair
+    assert "不是实时余票" in repair
+
+
+def test_capability_reply_that_used_results_is_not_repaired():
+    ref = "1. 银川到北京火车票：二等座215-896元"
+    reply = "我查到了公开资料：二等座大概215到896元，但不是实时余票，最终以12306为准。"
+
+    assert repair_final_reply("capability:ticket.realtime", "查车票", ref, reply) == ""
 
 
 def test_coder_reply_missing_code_is_repaired():

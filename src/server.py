@@ -793,6 +793,12 @@ async def api_chat(req: ChatReq):
                 continue
             messages.append({"role": msg["role"], "content": content})
 
+    # 能力路由成功时，把资料追加到本轮用户消息末尾：模型对最后一条用户消息最敏感，
+    # 只放在 system 里容易被前几轮的"查不了"惯性带偏
+    if _routed and (_routed.get("skill") or "").startswith("capability:"):
+        from .reply_repair import inject_capability_reference
+        inject_capability_reference(messages, _routed.get("output") or "")
+
     # 思考留痕：think（存上下文快照，供重放干预）
     try:
         db.thought_trace_add(
@@ -1920,6 +1926,38 @@ async def api_capability_request(name: str, req: CapabilityRequestReq):
     if topic and db.grants_get("learning.autonomous") in ("L0", "L1"):
         get_learning_scheduler().queue_learn_now(sid, topic, "能力页主动授权")
     return result
+
+
+@app.post("/api/capabilities/{name}/approve", summary="批准某项能力的待批申请")
+async def api_capability_approve(name: str, req: CapabilityRequestReq):
+    """能力清单里直接批准：找到该会话下同名的待批申请并落地。"""
+    sid = req.sid or "default"
+    target = None
+    for row in db.review_queue_list("pending", 200):
+        if row.get("kind") != "capability_request" or (row.get("sid") or "default") != sid:
+            continue
+        payload = row.get("payload")
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except Exception:
+                payload = {}
+        if isinstance(payload, dict) and payload.get("capability") == name:
+            target = row
+            break
+    if not target:
+        raise HTTPException(status_code=404, detail="没有待确认的申请")
+    item = db.review_queue_resolve(target["id"], "approved")
+    if not item:
+        raise HTTPException(status_code=404, detail="没有待确认的申请")
+    note = _apply_review_payload(item)
+    db.learning_journal_save(
+        item.get("sid"), "review", "capability_request", "",
+        f"用户确认了 capability_request：{note}", 1,
+    )
+    from .capability import get_capability
+    latest = get_capability(name, item.get("sid") or sid) or {}
+    return {"ok": True, "note": note, "status": latest.get("status", "")}
 
 
 class CapabilityInvokeReq(BaseModel):

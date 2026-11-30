@@ -477,6 +477,29 @@ async function loadCapabilities() {
         };
         head.appendChild(btn);
       }
+      if (c.status === 'pending') {
+        const btn = document.createElement('button');
+        btn.textContent = '批准';
+        btn.style.cssText = 'font-size:0.66rem;padding:1px 8px;border-radius:8px;border:1px solid var(--border);background:transparent;color:#2f9e44;cursor:pointer;white-space:nowrap;';
+        btn.onclick = async () => {
+          btn.disabled = true;
+          btn.textContent = '批准中…';
+          const note = document.getElementById('capabilityNote');
+          try {
+            const resp = await fetch('/api/capabilities/' + encodeURIComponent(c.name) + '/approve', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sid })
+            });
+            const data = await resp.json();
+            if (note) note.textContent = data.note || data.detail || (resp.ok ? '已批准' : '操作失败');
+          } catch (e) {
+            if (note) note.textContent = '批准失败，请稍后再试';
+          }
+          loadCapabilities();
+        };
+        head.appendChild(btn);
+      }
       const desc = document.createElement('div');
       desc.style.cssText = 'color:var(--text-secondary);';
       desc.textContent = (c.status === 'missing' || c.status === 'blocked')

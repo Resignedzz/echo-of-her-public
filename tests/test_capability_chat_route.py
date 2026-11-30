@@ -19,7 +19,7 @@ def _fake_adapter(monkeypatch, results):
     async def fake(query, params):
         return {"query": query, "results": results}
 
-    monkeypatch.setitem(adapters.ADAPTERS, "web_public_info", fake)
+    monkeypatch.setitem(adapters.ADAPTERS, "ticket_public_info", fake)
 
 
 def test_granted_capability_is_used_in_chat(temp_db, monkeypatch):
