@@ -1273,7 +1273,7 @@ html, body {
               const chunk = JSON.parse(dataStr);
               if (chunk.audio) {
                 const bytes = Uint8Array.from(atob(chunk.audio), c => c.charCodeAt(0));
-                const blob = new Blob([bytes], { type: 'audio/mpeg' });
+                const blob = new Blob([bytes], { type: chunk.format || 'audio/mpeg' });
                 _audioQueue.push({ blob, sentence: chunk.sentence });
                 if (!firstStarted) {
                   firstStarted = true;

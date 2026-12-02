@@ -577,9 +577,11 @@ function createMsgActions(text,type){
   return actions;
 }
 
+let _msgSeq=0;
 function addMsg(t,tp,isStreaming=false){
   const m=document.createElement('div');
   m.className='msg '+(tp==='her'?'her':'self');
+  m.dataset.msgid=String(++_msgSeq);
 
   // Header with avatar for her messages
   let headerHtml='';
@@ -608,6 +610,180 @@ function updateStreamingMsg(el, text) {
   if (!body.classList.contains('typing-cursor')) body.classList.add('typing-cursor');
 }
 
+// 检索结果摘要：在回复下方附上紧凑的来源列表（标题/站点/可信度/摘要）
+function renderSearchSources(bubble,skillResult){
+  const sources=skillResult?.data?.sources;
+  if(!Array.isArray(sources)||!sources.length)return;
+  const seen=new Set(),items=[];
+  for(let si=0;si<sources.length;si++){
+    const s=sources[si];
+    const url=(s.url||'').trim(),title=(s.title||url||'来源').trim();
+    const key=url||title;
+    if(seen.has(key))continue;
+    seen.add(key);
+    items.push({title,url,snippet:(s.snippet||'').trim(),source:(s.source||'').trim(),cred:(s.credibility_label||'').trim(),n:si+1});
+    if(items.length>=8)break;
+  }
+  if(!items.length)return;
+  const body=bubble.querySelector('.msg-body')||bubble;
+  const wrap=document.createElement('div');
+  wrap.className='msg-sources';
+  const head=document.createElement('button');
+  head.type='button';
+  head.className='msg-sources-head';
+  head.setAttribute('aria-expanded','true');
+  const counts={高:0,中:0,低:0};
+  items.forEach(it=>{ if(it.cred in counts) counts[it.cred]++; });
+  const headText=document.createElement('span');
+  headText.className='msg-sources-title';
+  headText.appendChild(document.createTextNode(`参考来源 · ${items.length}`));
+  [['高','high'],['中','mid'],['低','low']].forEach(([key,cls])=>{
+    if(!counts[key])return;
+    const chip=document.createElement('span');
+    chip.className='msg-cred-count msg-cred-count-'+cls;
+    chip.textContent=`${key} ${counts[key]}`;
+    headText.appendChild(chip);
+  });
+  const fulltextCount=Number(skillResult?.data?.fulltext_sources||0);
+  if(fulltextCount>0){
+    const ft=document.createElement('span');
+    ft.className='msg-sources-fulltext';
+    ft.textContent=`已读正文 ${fulltextCount}`;
+    headText.appendChild(ft);
+  }
+  const toggle=document.createElement('span');
+  toggle.className='msg-sources-toggle';toggle.textContent='▾';
+  head.appendChild(headText);head.appendChild(toggle);
+  wrap.appendChild(head);
+
+  const list=document.createElement('div');
+  list.className='msg-sources-body';
+  const msgId=bubble.dataset.msgid||'';
+  // 按可信度分组展示；编号仍用后端来源原始序号，保证与正文 [n] 引用对齐
+  const groupOrder=[['高','高可信','high'],['中','中可信','mid'],['低','低可信','low'],['','其他','mid']];
+  groupOrder.forEach(([key,label,cls])=>{
+    const groupItems=items.filter(it=>(it.cred||'')===key);
+    if(!groupItems.length)return;
+    const group=document.createElement('div');group.className='msg-source-group';
+    const gh=document.createElement('div');gh.className='msg-source-group-head msg-source-group-'+cls;
+    gh.textContent=`${label} · ${groupItems.length}`;
+    group.appendChild(gh);
+    groupItems.forEach(it=>{
+      const row=document.createElement('div');row.className='msg-source';
+      if(msgId)row.id=`src-${msgId}-${it.n}`;
+      const idx=document.createElement('span');idx.className='msg-source-idx';idx.textContent=it.n;
+      const main=document.createElement('div');main.className='msg-source-main';
+      const link=document.createElement(it.url?'a':'span');
+      link.className='msg-source-title';link.textContent=it.title;
+      if(it.url){link.href=it.url;link.target='_blank';link.rel='noopener noreferrer';}
+      main.appendChild(link);
+      // 标签优先显示真实站点域名，比“SerpAPI”更能说明来源；本地来源回退到 source
+      let tagText=it.source;
+      try{ if(it.url&&/^https?:/i.test(it.url)) tagText=new URL(it.url).hostname.replace(/^www\./,''); }catch(e){}
+      if(tagText){const tag=document.createElement('span');tag.className='msg-source-tag';tag.textContent=tagText;if(it.source&&tagText!==it.source)tag.title=it.source;main.appendChild(tag);}
+      if(it.cred){const cred=document.createElement('span');cred.className='msg-source-cred msg-source-cred-'+(it.cred==='高'?'high':it.cred==='低'?'low':'mid');cred.textContent=it.cred+'可信';main.appendChild(cred);}
+      if(it.snippet){const sn=document.createElement('div');sn.className='msg-source-snippet';sn.textContent=it.snippet.length>110?it.snippet.slice(0,110)+'…':it.snippet;main.appendChild(sn);}
+      row.appendChild(idx);row.appendChild(main);group.appendChild(row);
+    });
+    list.appendChild(group);
+  });
+  wrap.appendChild(list);
+
+  // 没有任何高可信来源、且存在低可信来源时，提示用户交叉核实
+  if(!counts.高 && counts.低){
+    const warn=document.createElement('div');
+    warn.className='msg-sources-warn';
+    warn.textContent='来源可信度偏低，建议交叉核实';
+    list.prepend(warn);
+  }
+
+  head.addEventListener('click',()=>{
+    const collapsed=wrap.classList.toggle('collapsed');
+    head.setAttribute('aria-expanded',String(!collapsed));
+  });
+  body.appendChild(wrap);
+  bindCitationLinks(bubble,items);
+}
+
+// 正文里的 [1][2] 与来源列表联动：点击滚动并高亮对应来源
+function bindCitationLinks(bubble,items){
+  const msgId=bubble.dataset.msgid||'';
+  const byN=new Map((items||[]).map(it=>[it.n,it]));
+  bubble.querySelectorAll('[data-cite]').forEach(el=>{
+    const n=parseInt(el.dataset.cite,10);
+    const item=byN.get(n);
+    if(!item){el.classList.add('msg-cite-missing');return;}
+    el.classList.add('msg-cite');
+    el.setAttribute('role','button');
+    el.setAttribute('tabindex','0');
+    el.title=item.source?`来源 ${n}：${item.title} · ${item.source}`:`来源 ${n}：${item.title}`;
+    const jump=(e)=>{
+      if(e)e.preventDefault();
+      const target=msgId?document.getElementById(`src-${msgId}-${n}`):null;
+      if(!target)return;
+      target.scrollIntoView({behavior:'smooth',block:'center'});
+      target.classList.remove('msg-source-flash');
+      void target.offsetWidth; // 强制重排，保证连续点击也能重放高亮动画
+      target.classList.add('msg-source-flash');
+    };
+    el.addEventListener('click',jump);
+    el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){jump(e);}});
+  });
+}
+
+// 任务闭环产物：回复下方展示已保存的文件，可打开文件或所在文件夹
+function renderArtifacts(bubble,artifacts){
+  const list=Array.isArray(artifacts)?artifacts.filter(a=>a&&a.path):[];
+  if(!list.length)return;
+  const seen=new Set(),items=[];
+  for(const a of list){
+    const path=String(a.path||'').trim();
+    if(!path||seen.has(path))continue;
+    seen.add(path);
+    items.push({path,title:String(a.title||'整理结果').trim(),kind:String(a.kind||'')});
+  }
+  if(!items.length)return;
+  const body=bubble.querySelector('.msg-body')||bubble;
+  const wrap=document.createElement('div');
+  wrap.className='msg-artifacts';
+  const head=document.createElement('div');
+  head.className='msg-artifacts-head';
+  head.textContent=`已生成文件 · ${items.length}`;
+  wrap.appendChild(head);
+  items.forEach(it=>{
+    const row=document.createElement('div');row.className='msg-artifact';
+    const icon=document.createElement('span');icon.className='msg-artifact-icon';icon.textContent=it.kind==='calendar'?'📅':'📄';
+    const main=document.createElement('div');main.className='msg-artifact-main';
+    const title=document.createElement('div');title.className='msg-artifact-title';title.textContent=it.title;
+    const meta=document.createElement('div');meta.className='msg-artifact-path';meta.textContent=it.path;
+    main.appendChild(title);main.appendChild(meta);
+    const actions=document.createElement('div');actions.className='msg-artifact-actions';
+    actions.appendChild(makeArtifactBtn('打开',it.path,'file'));
+    actions.appendChild(makeArtifactBtn('所在文件夹',it.path,'folder'));
+    row.appendChild(icon);row.appendChild(main);row.appendChild(actions);
+    wrap.appendChild(row);
+  });
+  body.appendChild(wrap);
+}
+
+function makeArtifactBtn(label,path,mode){
+  const btn=document.createElement('button');
+  btn.type='button';btn.className='msg-artifact-btn';btn.textContent=label;
+  btn.addEventListener('click',async()=>{
+    const old=label;btn.disabled=true;
+    try{
+      const resp=await fetch('/api/files/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,mode})});
+      const data=await resp.json().catch(()=>({}));
+      if(!resp.ok||!data.ok)throw new Error(data.detail||'打开失败');
+      btn.textContent='已打开';
+    }catch(e){
+      console.warn('[Chat] 打开文件失败:',e);
+      btn.textContent='打开失败';
+    }
+    setTimeout(()=>{btn.textContent=old;btn.disabled=false;},1500);
+  });
+  return btn;
+}
 function finalizeStreamingMsg(el,text){
   const body=el.querySelector('.msg-body');
   if(body){
@@ -623,7 +799,7 @@ function finalizeStreamingMsg(el,text){
 }
 
 function showWelcome(){
-  if(msgsEl.children.length>0)return;
+  if(msgsEl.querySelector('.msg')||msgsEl.querySelector('.welcome-msg'))return;
   const w=document.createElement('div');
   w.className='welcome-msg';
   w.innerHTML=`
@@ -632,7 +808,15 @@ function showWelcome(){
       嘿，我在呢~<br>
       说点什么吧，或者点 🎤 用语音跟我聊天
     </div>
+    <div class="welcome-chips">
+      <button class="welcome-chip" data-q="帮我查一下银川到北京的车票">查个车次</button>
+      <button class="welcome-chip" data-q="陪我随便聊聊吧">随便聊聊</button>
+      <button class="welcome-chip" data-q="今天有什么适合放松的小事？">放松一下</button>
+    </div>
   `;
+  w.querySelectorAll('.welcome-chip').forEach(btn=>{
+    btn.onclick=()=>{ if(!sendLock) doTurn(btn.dataset.q); };
+  });
   msgsEl.appendChild(w);
 }
 
@@ -744,6 +928,7 @@ if(msgIn){
 async function doTurn(text, voiceMood){
   if(sendLock)return;sendLock=true;_sendLockTime=Date.now();
   _turnActionFired=false;
+  document.querySelector('.welcome-msg')?.remove();
   addMsg(text,'self');hideSub();msgIn.value='';
   let userMood=detMood(text);
   // 文本没给出明确情绪时，让语音的音量/语速补位（文本优先，避免误判覆盖语义）
@@ -752,11 +937,13 @@ async function doTurn(text, voiceMood){
   notifyPet(text, userMood, false);
 lastInputType=classifyInput(text);lastMsgTime=Date.now();
 window.setMood(userMood);setVS('thinking','思考中');
-const bubble=addMsg('','her',true);
+const bubble=addMsg('正在想…','her',true);
 
 // ── 技能系统：检测是否需要调用技能 ──
 let skillResult = null;
 let skillUsed = null;
+let skillSources = [];
+let skillArtifacts = [];
 let stepCount = 1;
 const skillMatch = window.SkillSystem?.matchSkill(text);
 if (skillMatch && skillMatch.skill) {
@@ -788,11 +975,24 @@ if (skillMatch && skillMatch.skill) {
           const lastNodeId = nodeIds[nodeIds.length - 1];
           skillResult = taskResult.execution.results[lastNodeId];
           stepCount = nodeIds.length;
+          // 多技能链里检索可能在中间节点，来源统一收集后再展示
+          for (const nid of nodeIds) {
+            const node = taskResult.execution.results[nid];
+            if (Array.isArray(node?.data?.sources)) skillSources.push(...node.data.sources);
+            const artifact = node?.data?.artifact;
+            if (artifact && artifact.path) skillArtifacts.push(artifact);
+          }
         }
       }
       // 单技能模式的结果
       if (!skillResult && taskResult.final_result) {
         skillResult = taskResult.final_result;
+      }
+      if (!skillSources.length && Array.isArray(taskResult.final_result?.data?.sources)) {
+        skillSources = taskResult.final_result.data.sources;
+      }
+      if (!skillArtifacts.length && taskResult.final_result?.data?.artifact) {
+        skillArtifacts.push(taskResult.final_result.data.artifact);
       }
       
       // 显示完成过渡语
@@ -833,7 +1033,8 @@ ${skillResult.output}
 [用户问题]
 ${text}
 
-请用你自己的话，基于上面的参考资料回答用户的问题。
+上面的「参考资料」是系统检索到的背景材料，不是用户发来的消息。
+请用你自己的话回答 [用户问题]，不要复述或点评参考资料本身。
 不要直接复制粘贴，要像聊天一样自然地说出来。
 如果参考资料里没有答案，就如实说不知道，不要编造。`;
 }
@@ -885,6 +1086,8 @@ if(!r){
   return;
 }
 finalizeStreamingMsg(bubble,r);
+renderSearchSources(bubble,{data:{sources:skillSources.length?skillSources:(skillResult?.data?.sources||[])}});
+renderArtifacts(bubble,skillArtifacts.length?skillArtifacts:(skillResult?.data?.artifact?[skillResult.data.artifact]:[]));
 showPendingReviewCard(); // P2：她的回复落定后，把待确认的学习成果带进对话
 const herMood=trackEmotion(r,'her');
 window.setMood(herMood);
@@ -934,7 +1137,9 @@ function _inlineMD(s){
   return s
     .replace(/`([^`]+)`/g,'<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    // 引用编号 [1]：渲染成可点击角标，与下方来源列表联动（链接语法已在上面处理，不会误伤）
+    .replace(/\[(\d{1,2})\](?!\()/g,'<sup data-cite="$1">$1</sup>');
 }
 function renderMD(text){
   const lines=(text||'').replace(/\r\n/g,'\n').split('\n');
@@ -1401,7 +1606,7 @@ try{
         if(chunk.audio){
           const binary=atob(chunk.audio);const bytes=new Uint8Array(binary.length);
           for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
-          const blob=new Blob([bytes],{type:'audio/mpeg'});
+          const blob=new Blob([bytes],{type:chunk.format||'audio/mpeg'});
           _audioQueue.push({blob,sentence:chunk.sentence||''});
           // 第一句到达就立即开始播放
           if(!firstQueued&&!_isPlaying){firstQueued=true;_playNext(cb,myGen)}
@@ -1607,13 +1812,14 @@ function initProactive(){
 async function init(){
   await apiLoadMemory();
   await fetchSysPrompt();
-  showWelcome();
   const history=await apiLoadHistory();
   if(history.length>0){
     for(const h of history){
       addMsg(h.content,h.role==='assistant'?'her':'self');
     }
     msgsEl.scrollTop=msgsEl.scrollHeight;
+  } else {
+    showWelcome();
   }
   // 语音系统：波形动画 + STT 初始化（麦克风权限延迟到用户交互）
   initWF();
@@ -1642,11 +1848,14 @@ function reviewItemSummary(item) {
   return JSON.stringify(p).slice(0, 80);
 }
 
+// 只把需要用户确认的学习成果展示出来；拒答、低分轨迹、主动提问等属于内部评审数据，不进入聊天界面
+const _USER_REVIEW_KINDS = new Set(['preference', 'memory_fact', 'skill_tip', 'capability_request']);
+
 async function fetchPendingReview() {
   try {
     const r = await fetch('/api/learning/review?status=pending');
     const d = await r.json();
-    return d.ok ? d.items : [];
+    return d.ok ? d.items.filter(i => _USER_REVIEW_KINDS.has(i.kind)) : [];
   } catch (e) { return []; }
 }
 

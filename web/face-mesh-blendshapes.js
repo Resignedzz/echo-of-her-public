@@ -277,14 +277,13 @@
       '/assets/mediapipe/tasks_vision/face_landmarker.task',
       'face_landmarker.task',
     ].filter(Boolean);
+    // 全部本地资源：wasm / bundle / 模型都随应用分发，断网也能初始化
     const wasmCandidates = [
       `${resourcesPath}/assets/mediapipe/tasks_vision/wasm/`,
       '/assets/mediapipe/tasks_vision/wasm/',
-      'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.9/wasm/',
     ];
     const bundleCandidates = [
       '/assets/mediapipe/tasks_vision/vision_bundle.mjs',
-      'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.9/vision_bundle.mjs',
     ];
 
     // 找 bundle
@@ -311,7 +310,7 @@
     }
     log('model: ' + modelPath);
 
-    // FilesetResolver 先试本地 wasm，失败就 CDN
+    // FilesetResolver 只用本地 wasm，不再依赖 CDN
     let fileset;
     for (const wasmDir of wasmCandidates) {
       try {

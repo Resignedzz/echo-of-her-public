@@ -53,6 +53,9 @@ electron-app/_asar_extract/
 # 上面的 build/ 规则会误伤打包图标，这里显式保留
 !electron-app/build/
 !electron-app/build/**
+# three.js 本地构建是离线运行的必需资源，不能被 build/ 规则忽略
+!web/lib/three/build/
+!web/lib/three/build/**
 
 # 运行期数据（技能成长、快照、本地数据库）
 data/

@@ -47,9 +47,8 @@
   // 复用 face-mesh.js 里的 head pose 数据：_faceCamEnabled && _faceCamActive
   // scene.js animate() L994-996 已经写了 bones.head.rotation.y/x/z 从 headPoseMap 来
 
-  // ─────────────────────── CDN 加载 ───────────────────────
-  // unpkg 通、jsDelivr 部分通，所以 Kalidokit 强制 unpkg
-  // MediaPipe 模型与 Tasks Vision 运行时全部本地化，避免 CDN 波动
+  // ─────────────────────── 本地资源加载 ───────────────────────
+  // Kalidokit、MediaPipe 模型与 Tasks Vision 运行时全部本地化，断网可用
   const _CDN = {
     kalidokit: '/assets/kalidokit/kalidokit.umd.js',
     // 用官方 Tasks Vision（新架构）替代 legacy @mediapipe/pose：

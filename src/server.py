@@ -31,6 +31,7 @@ from pydantic import BaseModel
 from .config import BASE_DIR, DB_PATH, EMOTION_CHECK_INTERVAL, VOICES
 from . import config as app_config
 from . import db
+from . import memory_vectors
 from . import tts
 from . import emotion
 
@@ -162,6 +163,18 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"[STT] 预加载失败（首次识别时会重试）: {e}", flush=True)
     app.state.stt_preload = asyncio.create_task(_preload_stt())
+
+    # 语义向量模型（约 25MB）后台加载；失败自动降级字面召回，不阻塞聊天
+    async def _preload_embed():
+        try:
+            while time.time() - _last_chat_ts < 15:
+                await asyncio.sleep(5)
+            ok = await asyncio.to_thread(memory_vectors.ensure_loaded, True)
+            if not ok:
+                print("[memory] 语义向量不可用，记忆召回将降级为字面匹配", flush=True)
+        except Exception as e:
+            print(f"[memory] 语义向量预加载失败（降级字面召回）: {e}", flush=True)
+    app.state.embed_preload = asyncio.create_task(_preload_embed())
     print(f"\n  Echo of Her Server (FastAPI)")
     print(f"  {'─'*30}")
     print(f"  API Docs: http://localhost:{port}/docs")
@@ -379,11 +392,15 @@ class TTSStreamRequest(BaseModel):
     mood: str = "neutral"
 
 
-@app.post("/api/tts", summary="合成语音（返回 mp3）")
+@app.post("/api/tts", summary="合成语音（在线 mp3 / 离线 wav）")
 async def api_tts(req: TTSStreamRequest):
     voice_name = tts.resolve_voice(req.voice)
-    audio = await tts.synthesize(req.text, voice_name, mood=req.mood)
-    return Response(content=audio, media_type="audio/mpeg")
+    try:
+        audio, mime = await tts.synthesize_with_format(req.text, voice_name, mood=req.mood)
+    except Exception as e:
+        logging.warning(f"TTS 合成失败: {e}")
+        return Response(content=b"", status_code=503, media_type="text/plain")
+    return Response(content=audio, media_type=mime)
 
 
 @app.post("/api/tts/stream", summary="流式合成语音（SSE）")
@@ -562,6 +579,50 @@ async def api_get_facts_search(
 async def api_post_facts_search(req: FactSearchReq):
     return db.facts_search(req.sid, req.query)
 
+
+@app.get("/api/facts/recall", summary="语义召回记忆（带匹配解释）")
+async def api_facts_recall(
+    sid: str = Query(...),
+    q: str = Query(...),
+    k: int = Query(8, ge=1, le=30),
+):
+    items = await asyncio.to_thread(db.facts_semantic_search, sid, q, k)
+    considered = await asyncio.to_thread(lambda: len(db.facts_load(sid, limit=1000)))
+
+    # 没有达到门槛时，回一条"最接近"的，解释为什么这次没想起来
+    nearest = None
+    if items is not None and not items:
+        below = await asyncio.to_thread(
+            lambda: db.facts_semantic_search(sid, q, 1, -1.0)
+        )
+        if below:
+            nearest = {
+                "id": below[0]["id"],
+                "fact": below[0]["fact"],
+                "cosine": below[0]["match"]["cosine"],
+            }
+
+    return {
+        "ok": True,
+        "semantic": memory_vectors.is_ready(),
+        "degraded": items is None,
+        "threshold": db.FACTS_MIN_COS,
+        "weights": db.FACTS_WEIGHTS,
+        "considered": considered,
+        "nearest": nearest,
+        "items": items or [],
+    }
+
+
+@app.get("/api/facts/strength", summary="记忆强度与衰减曲线")
+async def api_facts_strength(
+    sid: str = Query(...),
+    limit: int = Query(8, ge=1, le=30),
+    horizon_days: int = Query(90, ge=7, le=365),
+):
+    items = await asyncio.to_thread(db.facts_strength, sid, limit, horizon_days)
+    return {"ok": True, "items": items}
+
 # ─── 上下文：滚动摘要 + 记忆事实相关性 ─────────────────
 
 def _bigrams(text: str) -> set:
@@ -573,7 +634,16 @@ def _bigrams(text: str) -> set:
 
 
 def _facts_for_query(sid: str, query: str, k: int = 8) -> list:
-    """按"与本句的相关度 + 重要度"挑选记忆事实，避免每次都注入同样 8 条。"""
+    """语义召回优先；向量后端未就绪时降级为字面匹配。"""
+    try:
+        from . import memory_vectors
+        if memory_vectors.enabled():
+            ranked = db.facts_semantic_search(sid, query, limit=k)
+            if ranked:
+                return ranked
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"语义召回失败，降级字面匹配: {e}")
+
     facts = db.facts_load(sid, limit=60)
     if not facts:
         return []
@@ -625,6 +695,18 @@ async def _roll_summary(sid: str, keep_recent: int = 10, trigger: int = 20):
 
 # ─── LLM Chat ────────────────────────────────────────
 
+def _visible_user_text(text: str) -> str:
+    """前端把技能结果拼成 [参考资料]…[用户问题]… 发来；入库和展示只保留用户原话。"""
+    if not text.startswith("[参考资料]") or "[用户问题]" not in text[:8000]:
+        return text
+    tail = text.split("[用户问题]", 1)[1]
+    for stop in ("\n\n请用你自己的话", "\n\n请结合上面的", "\n\n不要直接复制"):
+        if stop in tail:
+            tail = tail.split(stop, 1)[0]
+            break
+    return tail.strip() or text
+
+
 @app.post("/api/chat", summary="LLM 对话（SSE 流式 + 自动记忆提取）")
 async def api_chat(req: ChatReq):
     """
@@ -633,7 +715,7 @@ async def api_chat(req: ChatReq):
     """
     # 保存用户消息（确保 session 存在）
     db.session_get_or_create(req.sid)
-    db.messages_save(req.sid, "user", req.message)
+    db.messages_save(req.sid, "user", _visible_user_text(req.message))
 
     turn_id = uuid.uuid4().hex[:12]
     _t0 = time.monotonic()
@@ -656,7 +738,7 @@ async def api_chat(req: ChatReq):
     _m_facts = ""
     facts = []
     if "你记得" not in system_prompt:
-        facts = _facts_for_query(req.sid, req.message, k=8)
+        facts = await asyncio.to_thread(_facts_for_query, req.sid, req.message, 8)
         if facts:
             fact_text = "；".join(f["fact"] for f in facts)
             _m_facts = f"\n\n你记得：{fact_text}。"
@@ -1098,6 +1180,55 @@ async def api_tool_enabled(name: str, req: ToolToggleReq):
     if not set_enabled(name, req.enabled):
         raise HTTPException(status_code=404, detail="tool not found")
     return {"ok": True, "tool": get_tool(name)}
+
+
+# ═══ 导出文件（任务闭环的落盘产物） ═══
+
+class OpenFileReq(BaseModel):
+    path: str
+    mode: str = "file"  # file: 打开文件；folder: 打开所在文件夹
+
+
+@app.post("/api/files/open", summary="打开导出的文件或所在文件夹（仅限导出目录）")
+async def api_open_file(req: OpenFileReq):
+    """只允许操作导出目录内的文件，避免借本地接口打开任意路径。"""
+    from .skills.skills.exporter import export_dir
+
+    root = export_dir().resolve()
+    try:
+        target = Path(req.path).expanduser().resolve()
+    except OSError:
+        raise HTTPException(status_code=400, detail="路径无效")
+
+    if target != root and root not in target.parents:
+        raise HTTPException(status_code=403, detail="只允许打开导出目录内的文件")
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="文件不存在")
+
+    try:
+        if req.mode == "folder":
+            folder = target if target.is_dir() else target.parent
+            if sys.platform.startswith("win"):
+                subprocess.Popen(["explorer", str(folder)])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(folder)])
+            else:
+                subprocess.Popen(["xdg-open", str(folder)])
+        else:
+            if target.is_dir():
+                raise HTTPException(status_code=400, detail="目标不是文件")
+            if sys.platform.startswith("win"):
+                os.startfile(str(target))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(target)])
+            else:
+                subprocess.Popen(["xdg-open", str(target)])
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"打开失败：{e}")
+
+    return {"ok": True, "path": str(target)}
 
 
 # ═══ MCP 外部工具服务器（stdio） ═══

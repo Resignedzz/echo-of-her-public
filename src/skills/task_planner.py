@@ -6,8 +6,10 @@
 """
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -15,6 +17,15 @@ from .base_skill import SkillContext
 from .skill_manager import SkillManager
 
 log = logging.getLogger(__name__)
+
+# 用户明确要「落到文件」的意图；命中时计划末尾必须有一个 exporter 节点
+_EXPORT_INTENT = re.compile(
+    r"(?:保存|存|写|放|导出|生成|发我).{0,8}(?:文件|文档|本地|桌面|文件夹)"
+    r"|存成文件|存为文件|归档|落盘"
+    r"|(?:加到|加入|放进|生成|创建|写进|导出).{0,6}(?:日历|日程)"
+)
+# 落到日历而不是普通文本文件
+_CALENDAR_INTENT = re.compile(r"日历|日程|提醒|行程表")
 
 
 @dataclass
@@ -149,6 +160,11 @@ class TaskPlanner:
 注意：
 - params 中的具体参数值要根据技能的 params_schema 和用户需求来确定
 - 如果用户问题很简单，只需要一个技能就能解决，那就只规划一步
+- 如果用户明确要求"保存/导出/存成文件/写到本地"，最后必须增加一个 exporter 步骤，
+  把前面整理好的内容保存成本地文件；exporter 的 content 不用填，会自动取上一步结果
+- 如果用户要"生成日历/日程/提醒"，exporter 的 params 传 format="calendar"，
+  并给 events 数组：{"title": "标题", "start": "2026-12-02 09:00", "location": "可选"}；
+  start 用本地时间的 ISO 格式，不确定具体时间就不要编造
 - 不要编造不存在的技能
 """
 
@@ -157,8 +173,13 @@ class TaskPlanner:
 
 请为这个需求生成执行计划。"""
 
-        # 替换技能列表
+        # 替换技能列表；补上当天日期，避免规划器把"明天"编造成别的日期
         system_prompt = system_prompt.replace("{{skills}}", skills_json)
+        weekday = "一二三四五六日"[_dt.date.today().weekday()]
+        system_prompt += (
+            f"\n今天是 {_dt.date.today():%Y-%m-%d}（星期{weekday}），"
+            "涉及相对日期（今天/明天/后天）时必须据此换算。"
+        )
 
         try:
             response = llm.chat_once(
@@ -199,11 +220,41 @@ class TaskPlanner:
             if not plan.nodes:
                 raise ValueError("没有有效的任务节点")
 
-            return plan
+            return self._ensure_export_node(plan, user_input)
 
         except Exception as e:
             log.error(f"LLM 任务规划失败: {e}")
             raise
+
+    def _ensure_export_node(self, plan: TaskPlan, user_input: str) -> TaskPlan:
+        """用户明确要文件时，保证计划里有且只有一个可落盘的 exporter 节点。
+
+        LLM 可能漏掉这一步，这里做确定性补齐：新节点依赖计划当前最后一步；
+        若 LLM 给了 exporter 但没接线，则把它接到前一个节点上。
+        """
+        if not _EXPORT_INTENT.search(user_input or ""):
+            return plan
+        if not self.skill_manager.get_skill("exporter"):
+            return plan
+
+        calendar = bool(_CALENDAR_INTENT.search(user_input or ""))
+        for index, node in enumerate(plan.nodes):
+            if node.skill != "exporter":
+                continue
+            if not node.depends_on and index > 0:
+                node.depends_on = [plan.nodes[index - 1].id]
+            if calendar and not node.params.get("format"):
+                node.params["format"] = "calendar"
+            return plan
+
+        plan.nodes.append(TaskNode(
+            id="step_export",
+            skill="exporter",
+            description="把整理好的内容保存成文件",
+            params={"format": "calendar"} if calendar else {},
+            depends_on=[plan.nodes[-1].id] if plan.nodes else [],
+        ))
+        return plan
 
     async def _plan_simple(self, user_input: str, ctx: SkillContext) -> TaskPlan:
         """
@@ -250,78 +301,147 @@ class TaskPlanner:
     def _detect_collaboration(self, user_input: str) -> TaskPlan | None:
         """
         检测常见的多技能协作场景
-        
+
         目前支持：
         - 研究员 + 写作：用户要求"写一篇关于XX的文章/报告/科普"
+        - 任意链路 + 归档导出：用户要求"保存/导出成文件"
         """
         input_lower = user_input.lower()
+        wants_export = bool(_EXPORT_INTENT.search(user_input))
+        wants_calendar = bool(_CALENDAR_INTENT.search(user_input))
 
-        # 场景 1：写文章/报告/科普文 + 需要资料
         write_keywords = [
             "写一篇", "写个", "写份", "撰写", "生成", "创作",
             "文章", "报告", "科普", "介绍文", "总结", "文档",
-            "blog", "博客", "essay",
+            "blog", "博客", "essay", "方案", "规划", "行程",
         ]
         is_write_task = any(kw in input_lower for kw in write_keywords)
 
-        if is_write_task:
-            # 提取主题
-            topic = self._extract_topic(user_input)
+        # 提取主题；要落文件时用完整诉求主题（保留"银川到北京"这类限定语）
+        topic = self._topic_for_export(user_input) if wants_export else self._extract_topic(user_input)
 
-            # 判断文章风格
-            style = "popular_science"  # 默认科普
-            if "报告" in input_lower:
-                style = "report"
-            elif "博客" in input_lower or "blog" in input_lower:
-                style = "blog"
-            elif "散文" in input_lower or "随笔" in input_lower:
-                style = "essay"
+        # 判断文章风格
+        style = "popular_science"  # 默认科普
+        if "报告" in input_lower:
+            style = "report"
+        elif "博客" in input_lower or "blog" in input_lower:
+            style = "blog"
+        elif "散文" in input_lower or "随笔" in input_lower:
+            style = "essay"
 
-            # 判断长度
-            length = "medium"  # 默认中等
-            if "简短" in input_lower or "短一点" in input_lower or "简要" in input_lower:
-                length = "short"
-            elif "详细" in input_lower or "深入" in input_lower or "长一点" in input_lower:
-                length = "long"
+        # 判断长度
+        length = "medium"  # 默认中等
+        if "简短" in input_lower or "短一点" in input_lower or "简要" in input_lower:
+            length = "short"
+        elif "详细" in input_lower or "深入" in input_lower or "长一点" in input_lower:
+            length = "long"
 
-            # 检查两个技能是否都存在
-            has_researcher = self.skill_manager.get_skill("researcher") is not None
-            has_writer = self.skill_manager.get_skill("writer") is not None
+        has_researcher = self.skill_manager.get_skill("researcher") is not None
+        has_writer = self.skill_manager.get_skill("writer") is not None
+        has_exporter = self.skill_manager.get_skill("exporter") is not None
 
-            if has_researcher and has_writer:
-                plan = TaskPlan(
-                    original_task=user_input,
-                    summary=f"我先帮你查查「{topic}」的资料，然后整理成一篇文章给你～",
-                )
+        def _export_node(dep: str) -> TaskNode:
+            params = {"title": topic}
+            if wants_calendar:
+                params["format"] = "calendar"
+            return TaskNode(
+                id="step_export",
+                skill="exporter",
+                description="把整理好的内容保存成文件",
+                params=params,
+                depends_on=[dep],
+            )
 
-                # Step 1: 研究员收集资料
+        # 场景 1：写文章/报告/科普文 + 需要资料
+        if is_write_task and has_researcher and has_writer:
+            plan = TaskPlan(
+                original_task=user_input,
+                summary=f"我先帮你查查「{topic}」的资料，然后整理成一篇文章给你～",
+            )
+
+            # Step 1: 研究员收集资料
+            plan.nodes.append(TaskNode(
+                id="step_research",
+                skill="researcher",
+                description=f"收集「{topic}」的相关资料",
+                params={
+                    "query": topic,
+                    "depth": "deep" if length == "long" else "standard",
+                },
+                depends_on=[],
+            ))
+
+            # Step 2: 写作整理成文章
+            plan.nodes.append(TaskNode(
+                id="step_write",
+                skill="writer",
+                description=f"撰写关于「{topic}」的文章",
+                params={
+                    "topic": topic,
+                    "style": style,
+                    "length": length,
+                },
+                depends_on=["step_research"],
+            ))
+
+            if wants_export and has_exporter:
+                plan.nodes.append(_export_node("step_write"))
+                plan.summary = f"我先查「{topic}」的资料，整理成文章后保存成文件给你～"
+
+            return plan
+
+        # 场景 2：检索/整理 + 保存文件（必须有 exporter 才有意义）
+        if wants_export and has_exporter and (has_researcher or has_writer):
+            plan = TaskPlan(
+                original_task=user_input,
+                summary=f"我先帮你整理「{topic}」，然后保存成文件给你～",
+            )
+
+            last_id = ""
+            if has_researcher:
                 plan.nodes.append(TaskNode(
                     id="step_research",
                     skill="researcher",
                     description=f"收集「{topic}」的相关资料",
-                    params={
-                        "query": topic,
-                        "depth": "deep" if length == "long" else "standard",
-                    },
+                    params={"query": topic},
                     depends_on=[],
                 ))
+                last_id = "step_research"
 
-                # Step 2: 写作整理成文章
+            if has_writer:
                 plan.nodes.append(TaskNode(
                     id="step_write",
                     skill="writer",
-                    description=f"撰写关于「{topic}」的文章",
-                    params={
-                        "topic": topic,
-                        "style": style,
-                        "length": length,
-                    },
-                    depends_on=["step_research"],
+                    description=f"把「{topic}」整理成结构化内容",
+                    params={"topic": topic, "style": style, "length": length},
+                    depends_on=[last_id] if last_id else [],
                 ))
+                last_id = "step_write"
 
-                return plan
+            plan.nodes.append(_export_node(last_id))
+            return plan
 
         return None
+
+    @staticmethod
+    def _topic_for_export(user_input: str) -> str:
+        """要导出文件时，保留完整诉求主题，只去掉口语前缀和"保存成文件"尾巴。"""
+        text = re.sub(
+            r"^(?:帮我|请|麻烦|我想|能帮我|可以帮我)\s*", "", (user_input or "").strip()
+        )
+        text = re.sub(
+            r"^(?:查一下|查一查|搜一下|搜一搜|搜索一下|搜索|查询|检索|找一下|找找)\s*", "", text
+        )
+        text = re.sub(
+            r"(?:[，,；;]\s*)?(?:并|然后|再|最后|同时)?\s*(?:帮我)?"
+            r"(?:把(?:它|这份|这些|内容)?\s*)?"
+            r"(?:保存|存|导出|生成|写)(?:成|为|到)?[^，,。；;]*?"
+            r"(?:文件|文档|本地|桌面|文件夹)[^。]*$",
+            "",
+            text,
+        )
+        text = text.strip(" ，,。；;")
+        return (text or user_input or "").strip()[:60]
 
     @staticmethod
     def _extract_topic(user_input: str) -> str:

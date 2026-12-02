@@ -5,10 +5,14 @@ import asyncio
 import base64
 import re
 import logging
+import os
+import socket
+import time
 
 
 import edge_tts
 
+from . import local_tts
 from .config import VOICES, DEFAULT_VOICE
 
 log = logging.getLogger(__name__)
@@ -128,11 +132,33 @@ def clean_for_tts(text: str) -> str:
     return _finish_sentence(text)
 
 
-async def synthesize(text: str, voice: str, mood: str = "neutral") -> bytes:
-    """Synthesize TTS audio. Plain text mode with rate/pitch/volume for emotional tone."""
-    clean = clean_for_tts(text)
-    if not clean:
-        raise ValueError("empty text after cleaning")
+_EDGE_HOST = "speech.platform.bing.com"
+_EDGE_PORT = 443
+_ONLINE_TTL = 60.0
+_online_cache = {"ts": 0.0, "ok": True}
+
+
+def _engine() -> str:
+    """TTS 引擎：auto（默认，edge→local）/ edge / local。"""
+    return os.environ.get("ECHO_TTS_ENGINE", "auto").strip().lower()
+
+
+def _online_ok(timeout: float = 1.2) -> bool:
+    """快速探测 edge-tts 端点是否可达，避免断网时每条都等 15s 超时。"""
+    now = time.time()
+    if now - _online_cache["ts"] < _ONLINE_TTL:
+        return _online_cache["ok"]
+    try:
+        socket.create_connection((_EDGE_HOST, _EDGE_PORT), timeout=timeout).close()
+        ok = True
+    except OSError:
+        ok = False
+    _online_cache.update(ts=now, ok=ok)
+    return ok
+
+
+async def _edge_synth(clean: str, voice: str, mood: str) -> bytes:
+    """edge-tts 在线合成，返回 mp3 字节。"""
     rate, pitch, volume = EMOTION_PARAMS.get(mood, EMOTION_PARAMS["neutral"])
     log.info(f"TTS synth: [{clean[:120]}] voice={voice} mood={mood} rate={rate} pitch={pitch}")
     communicate = edge_tts.Communicate(clean, voice, rate=rate, volume=volume, pitch=pitch)
@@ -143,6 +169,41 @@ async def synthesize(text: str, voice: str, mood: str = "neutral") -> bytes:
     if not buf:
         raise ValueError(f"No audio received for: {clean[:50]}")
     return bytes(buf)
+
+
+async def synthesize_with_format(
+    text: str, voice: str, mood: str = "neutral"
+) -> tuple[bytes, str]:
+    """合成语音，返回 (音频字节, MIME)。在线用 edge-tts(mp3)，离线回退本地 SAPI(wav)。"""
+    clean = clean_for_tts(text)
+    if not clean:
+        raise ValueError("empty text after cleaning")
+
+    engine = _engine()
+    online = False
+    if engine != "local":
+        online = True if engine == "edge" else await asyncio.to_thread(_online_ok)
+
+    if online:
+        try:
+            return await _edge_synth(clean, voice, mood), "audio/mpeg"
+        except Exception as e:
+            log.warning(f"edge-tts 失败，尝试本地语音: {e}")
+            if engine == "edge":
+                raise
+
+    if engine != "edge":
+        wav = await local_tts.synthesize_wav(clean, mood=mood)
+        if wav:
+            return wav, "audio/wav"
+
+    raise RuntimeError("TTS 不可用：在线合成失败且本地语音不可用")
+
+
+async def synthesize(text: str, voice: str, mood: str = "neutral") -> bytes:
+    """兼容旧调用：只返回音频字节。"""
+    audio, _mime = await synthesize_with_format(text, voice, mood=mood)
+    return audio
 
 
 _BREAK_RE = re.compile(r"(?<=[。！？!?…\n])")
@@ -193,31 +254,51 @@ _HAS_SPEECH = re.compile(r"[0-9A-Za-z\u4e00-\u9fff\u3040-\u30ff]")
 
 
 async def tts_stream_sentences(text: str, voice: str, mood: str = "neutral"):
-    """异步生成器：逐句合成 mp3，yield base64 编码的音频块 + 元数据"""
+    """异步生成器：逐句合成，yield base64 音频块 + 元数据（含 format）。"""
     # 只剩标点/省略号的碎片也送合成，edge-tts 会返回空音频并报错，直接丢掉
     sentences = [s for s in split_sentences(text) if _HAS_SPEECH.search(clean_for_tts(s))]
     if not sentences:
         yield {"index": 0, "total": 1, "sentence": "", "error": "empty text after cleaning", "done": True}
         return
+
+    engine = _engine()
+    online = False
+    if engine != "local":
+        online = True if engine == "edge" else await asyncio.to_thread(_online_ok)
+
     for i, sent in enumerate(sentences):
-        try:
-            audio = await _synth_with_retry(sent, voice, mood)
+        audio = None
+        fmt = "audio/mpeg"
+        if online:
+            try:
+                audio = await _synth_with_retry(sent, voice, mood)
+            except Exception as e:
+                log.warning(f"edge-tts 第 {i} 句失败: {e}")
+                if engine == "edge":
+                    audio = None
+        if audio is None and engine != "edge":
+            wav = await local_tts.synthesize_wav(clean_for_tts(sent), mood=mood)
+            if wav:
+                audio, fmt = wav, "audio/wav"
+
+        if audio is None:
             yield {
                 "index": i,
                 "total": len(sentences),
                 "sentence": clean_for_tts(sent),
-                "audio": base64.b64encode(audio).decode("ascii"),
+                "error": "tts failed",
                 "done": i == len(sentences) - 1,
             }
-        except Exception as e:
-            log.warning(f"TTS failed for sentence {i}: {e}")
-            yield {
-                "index": i,
-                "total": len(sentences),
-                "sentence": clean_for_tts(sent),
-                "error": str(e),
-                "done": i == len(sentences) - 1,
-            }
+            continue
+
+        yield {
+            "index": i,
+            "total": len(sentences),
+            "sentence": clean_for_tts(sent),
+            "audio": base64.b64encode(audio).decode("ascii"),
+            "format": fmt,
+            "done": i == len(sentences) - 1,
+        }
 
 
 def resolve_voice(voice_name: str) -> str:

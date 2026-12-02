@@ -10,7 +10,17 @@ import re
 from urllib.parse import urlparse
 
 from ..base_skill import Skill, SkillContext, SkillResult
-from ..search_tools import SearchResponse, SearchResult, web_search, _wants_fresh, SerpAPISearch
+from ..search_tools import (
+    MIN_USEFUL_RESULTS,
+    SearchResponse,
+    SearchResult,
+    SerpAPISearch,
+    _wants_fresh,
+    build_gap_queries,
+    enrich_sources,
+    is_comparison_query,
+    web_search,
+)
 from ... import llm
 
 log = logging.getLogger(__name__)
@@ -24,6 +34,18 @@ OFFICIAL_SOURCE_SIGNALS = ("官方", "official", "documentation", "developer doc
 OFFICIAL_SOURCE_KEYWORDS = (
     "官方来源", "官方文档", "官方链接", "官方出处", "官方", "出处", "链接", "引用",
 )
+
+_QUERY_PREFIX = re.compile(
+    r"^(?:帮我|请|麻烦|我想|能帮我|可以帮我)?\s*"
+    r"(?:查一下|查一查|搜一下|搜一搜|搜索一下|搜索|查询|检索|找一下|找找)\s*"
+)
+
+
+def _search_query(text: str) -> str:
+    """去掉「查一下/搜索」这类口语前缀，避免污染检索词。"""
+    q = _QUERY_PREFIX.sub("", (text or "").strip())
+    q = re.sub(r"[？?！!。]+$", "", q).strip()
+    return q or (text or "").strip()
 
 # 查询里点名这些站点时，即使只说"给出来源"也要做官方补查。
 OFFICIAL_SITE_HINTS = (
@@ -131,7 +153,7 @@ class ResearcherSkill(Skill):
     tags = [
         "搜索", "研究", "调研", "资料", "信息", "知识", "问答",
         "查找", "整理", "总结", "归纳", "分析", "查阅", "查一下",
-        "什么是", "为什么", "怎么", "如何", "介绍", "解释",
+        "什么是", "为什么", "怎么", "如何", "解释",
     ]
 
     params_schema = {
@@ -182,7 +204,7 @@ class ResearcherSkill(Skill):
 
     async def _execute(self, ctx: SkillContext, **params) -> SkillResult:
         """执行研究任务"""
-        query = params.get("query", ctx.user_input)
+        query = _search_query(params.get("query", ctx.user_input))
         depth = params.get("depth", "standard")
         language = params.get("language", "中文")
         # 不指定 sources 时，使用 web_search 的动态默认优先级
@@ -251,6 +273,40 @@ class ResearcherSkill(Skill):
 
         research_rounds = 1
         follow_up_queries: list[str] = []
+        multi_hop = None
+
+        # Step 1.4（多跳检索）：首轮素材不足或对比类问题，基于信息缺口补查一次。
+        # 首轮 + 补充 = 2 跳；与 LLM 交叉验证互斥，避免叠加多次检索。
+        if (not multi_round) and (not require_official) and (not _wants_fresh(query)):
+            insufficient = len(search_results.results) < MIN_USEFUL_RESULTS
+            if insufficient or is_comparison_query(query):
+                gap_queries = build_gap_queries(query, search_results.results, max_queries=2)[:1]
+                extra_results = []
+                for gq in gap_queries:
+                    try:
+                        r = await web_search(gq, limit=3, sources=search_sources)
+                        extra_results.extend(r.results or [])
+                    except Exception as e:
+                        log.warning(f"多跳补查失败（{gq}）: {e}")
+                if extra_results:
+                    seen = {getattr(r, "url", "") or r.title for r in search_results.results}
+                    merged = list(search_results.results)
+                    added = 0
+                    for r in extra_results:
+                        key = getattr(r, "url", "") or r.title
+                        if key and key not in seen:
+                            seen.add(key)
+                            merged.append(r)
+                            added += 1
+                    if added:
+                        search_results.results = merged
+                        research_rounds = 2
+                        follow_up_queries = gap_queries
+                        multi_hop = {
+                            "enabled": True,
+                            "queries": gap_queries,
+                            "added_sources": added,
+                        }
 
         # Step 1.5（多轮交叉验证，阶段2+ 解锁）：
         # 从首轮结果中提取关键论断/疑点 → 生成验证查询 → 二次搜索 → 合并来源
@@ -345,6 +401,10 @@ class ResearcherSkill(Skill):
                 "research_rounds": research_rounds,
                 "follow_up_queries": follow_up_queries,
                 "cross_validation": cross_validation,
+                "multi_hop": multi_hop,
+                "fulltext_sources": sum(
+                    1 for r in search_results.results if getattr(r, "content", "")
+                ),
                 "evolution_stage": stage.stage,
                 "evolution_name": stage.name,
             },
@@ -566,16 +626,27 @@ class ResearcherSkill(Skill):
     ) -> str:
         """用 LLM 综合搜索结果生成回答"""
 
+        # 正文抽取：给前几条结果补全文，失败自动回退到摘要（不阻塞、不报错）
+        try:
+            await enrich_sources(search_results, top_n=2 if depth == "brief" else 3)
+        except Exception as e:
+            log.debug(f"正文抽取失败，使用摘要: {e}")
+
         # 构建来源文本
         sources_text = ""
         for i, src in enumerate(search_results):
             tag = "（主源·最新）" if i == 0 else ""
+            cred = getattr(src, "credibility_label", "")
+            cred_note = f"（可信度 {cred}）" if cred else ""
             sources_text += (
                 f"\n[{i+1}] {src.title}{tag}\n"
-                f"   来源: {src.source}\n"
+                f"   来源: {src.source}{cred_note}\n"
                 f"   链接: {getattr(src, 'url', '') or ''}\n"
                 f"   内容摘要: {src.snippet}\n"
             )
+            body = getattr(src, "content", "") or ""
+            if body:
+                sources_text += f"   正文节选: {body[:1500]}\n"
 
         # 深度指令
         depth_instructions = {
@@ -607,6 +678,7 @@ class ResearcherSkill(Skill):
 8. 主源没有给出你要的数字时，就说"没查到确切数据"，不要从其它来源拼凑
 9. 主源给出了具体数值时，回答里**必须写出数值或区间**（如"7.7℃~14.6℃"），不能只写"有点凉""温差大"；口语化可以保留，但数字不能省
 10. 只能使用参考资料中出现过的链接和引用编号；禁止凭记忆补写 URL、自行拼接文档地址，也不要给资料外的编号。资料里没有链接时，就只给编号和标题，不要补一个"看起来对"的地址
+11. 参考资料已标注来源可信度：优先采用「高」可信度来源；「低」可信度（博客/社区）只能作补充，不能作为唯一依据
 """
         if require_official_source:
             if official_found:

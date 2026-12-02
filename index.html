@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Echo of Her</title>
-<link rel="stylesheet" href="/web/style.css?v=5">
+<link rel="stylesheet" href="/web/style.css?v=17">
 </head>
 
 <body>
@@ -204,6 +204,24 @@
             <button class="filter-tag" data-cat="social">社交</button>
             <button class="filter-tag" data-cat="other">其他</button>
           </div>
+        </div>
+        <div class="memory-recall">
+          <div class="memory-recall-head">
+            <span class="memory-recall-title">为什么记得</span>
+            <span class="memory-recall-hint">输入一句话，看看她会想起哪些记忆</span>
+          </div>
+          <div class="memory-recall-box">
+            <input type="text" id="memoryRecallInput" placeholder="比如：我最近在忙什么？" />
+            <button type="button" id="memoryRecallBtn">看她想起什么</button>
+          </div>
+          <div class="memory-recall-results" id="memoryRecallResults"></div>
+        </div>
+        <div class="memory-curve">
+          <div class="memory-curve-head">
+            <span class="memory-curve-title">记忆曲线</span>
+            <span class="memory-curve-hint">重要度和被想起的次数会减缓遗忘</span>
+          </div>
+          <div class="memory-curve-list" id="memoryCurveList"></div>
         </div>
         <div class="memory-list" id="memoryList"></div>
         <div class="memory-section-title">用户画像</div>
@@ -609,8 +627,8 @@
 <script type="importmap">
 {
   "imports": {
-    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+    "three": "/web/lib/three/build/three.module.js",
+    "three/addons/": "/web/lib/three/examples/jsm/",
     "three-vrm": "/web/lib/three-vrm/three-vrm.module.js",
     "@pixiv/three-vrm": "/web/lib/three-vrm/three-vrm.module.js",
     "@pixiv/three-vrm/core": "/web/lib/three-vrm/three-vrm-core.module.js"
@@ -619,14 +637,14 @@
 </script>
 <script src="/web/body-controller.js?v=2"></script>
 <script src="/web/proprioception.js?v=1"></script>
-<script type="module" src="/web/scene.js?v=187"></script>
+<script type="module" src="/web/scene.js?v=188"></script>
 <script defer src="/web/camera-manager.js?v=2"></script>
-<script defer src="/web/face-mesh-blendshapes.js?v=10"></script>
-<script defer src="/web/mimic.js?v=32"></script>
+<script defer src="/web/face-mesh-blendshapes.js?v=11"></script>
+<script defer src="/web/mimic.js?v=33"></script>
 <script defer src="/web/setup.js?v=4"></script>
-<script defer src="/web/skill-system.js?v=1"></script>
-<script defer src="/web/chat.js?v=31"></script>
-<script defer src="/web/memory.js?v=2"></script>
+<script defer src="/web/skill-system.js?v=2"></script>
+<script defer src="/web/chat.js?v=42"></script>
+<script defer src="/web/memory.js?v=6"></script>
 <script defer src="/web/persona.js?v=2"></script>
 <script defer src="/web/settings.js?v=13"></script>
 <script defer src="/web/pet-page.js?v=8"></script>

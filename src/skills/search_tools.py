@@ -9,7 +9,9 @@
 """
 from __future__ import annotations
 
+import asyncio
 import copy
+import html as _html
 import json
 import logging
 import os
@@ -75,6 +77,51 @@ def _parse_date(text) -> datetime | None:
     return None
 
 
+# ═══════════════════════════════════════════════════════
+#  来源可信度：官方/政府/学术 > 主流媒体 > 博客社区 > 未知
+# ═══════════════════════════════════════════════════════
+
+_HIGH_CRED_HOSTS = (
+    # 政府 / 国际组织
+    ".gov", ".gov.cn", ".mil", "who.int", "un.org", "europa.eu",
+    # 教育 / 科研
+    ".edu", ".edu.cn", ".ac.uk", ".ac.cn",
+    # 官方技术文档
+    "docs.python.org", "python.org", "developer.mozilla.org",
+    "w3.org", "react.dev", "nodejs.org", "developer.apple.com",
+    "learn.microsoft.com", "docs.oracle.com", "kubernetes.io",
+)
+_MEDIA_CRED_HOSTS = (
+    "xinhuanet.com", "news.cn", "people.com.cn", "cctv.com", "chinadaily.com.cn",
+    "thepaper.cn", "caixin.com", "reuters.com", "apnews.com", "bbc.com",
+    "bbc.co.uk", "nytimes.com", "bloomberg.com", "github.com", "stackoverflow.com",
+)
+_LOW_CRED_HOSTS = (
+    "csdn.net", "cnblogs.com", "zhihu.com", "jianshu.com", "medium.com",
+    "blogspot.com", "wordpress.com", "substack.com", "toutiao.com",
+    "baijiahao.baidu.com",
+)
+
+
+def score_credibility(url: str) -> tuple[float, str]:
+    """按域名层级给来源打分，返回 (分数, 标签)。"""
+    raw = (url or "").strip().lower()
+    if raw.startswith("kb://"):
+        return 0.8, "高"
+    host = urllib.parse.urlparse(raw).netloc.lower()
+    if not host:
+        return 0.5, "中"
+    if "wikipedia.org" in host:
+        return 0.8, "高"
+    if any(h in host for h in _HIGH_CRED_HOSTS):
+        return 0.9, "高"
+    if any(h in host for h in _MEDIA_CRED_HOSTS):
+        return 0.7, "中"
+    if any(h in host for h in _LOW_CRED_HOSTS):
+        return 0.35, "低"
+    return 0.5, "中"
+
+
 @dataclass
 class SearchResult:
     """单条搜索结果"""
@@ -84,6 +131,9 @@ class SearchResult:
     source: str = ""
     relevance: float = 1.0
     raw: dict = field(default_factory=dict)
+    content: str = ""            # 网页正文（正文抽取结果，未抽取时为空）
+    credibility: float = 0.5     # 来源可信度 0~1
+    credibility_label: str = "中"
 
     def to_dict(self) -> dict:
         return {
@@ -92,6 +142,9 @@ class SearchResult:
             "url": self.url,
             "source": self.source,
             "relevance": round(self.relevance, 3),
+            "credibility": round(self.credibility, 2),
+            "credibility_label": self.credibility_label,
+            "has_fulltext": bool(self.content),
         }
 
 
@@ -700,6 +753,241 @@ class SerpAPISearch:
 
 
 # ═══════════════════════════════════════════════════════
+#  正文抽取：抓网页正文，而不是只用搜索摘要
+# ═══════════════════════════════════════════════════════
+
+PAGE_CACHE_TTL = 1800
+PAGE_CACHE_MAX = 256
+_PAGE_CACHE: dict[str, tuple[float, str]] = {}
+
+_FETCH_TIMEOUT = 3.0
+_FETCH_MAX_BYTES = 400_000
+_FETCH_MAX_CHARS = 4000
+_FETCH_UA = "Mozilla/5.0 (compatible; EchoOfHer/1.0; +https://localhost)"
+# 保留域名/测试域名不联网：既有单测与本地假链接都落在这里
+_RESERVED_HOSTS = (".example", "example.com", ".test", ".invalid", ".localhost", "localhost")
+
+_NOISE_BLOCK_RE = re.compile(
+    r"<(script|style|noscript|svg|template|iframe|head)\b[\s\S]*?</\1>", re.I)
+_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
+_BODY_RE = re.compile(r"<body\b[^>]*>([\s\S]*?)</body>", re.I)
+_ARTICLE_RE = re.compile(r"<(article|main)\b[^>]*>([\s\S]*?)</\1>", re.I)
+_BLOCK_END_RE = re.compile(
+    r"</?(?:p|div|br|li|ul|ol|tr|td|th|h[1-6]|section|article|main|header|footer|blockquote)\b[^>]*>",
+    re.I)
+_TAG_RE = re.compile(r"<[^>]+>")
+_INLINE_WS_RE = re.compile(r"[ \t\u3000\xa0]+")
+_MULTI_NL_RE = re.compile(r"\n{3,}")
+_CHARSET_RE = re.compile(r"""charset\s*=\s*["']?\s*([\w-]+)""", re.I)
+
+
+def _decode_html(raw: bytes, charset: str | None) -> str:
+    for enc in (charset, "utf-8", "gb18030"):
+        if not enc:
+            continue
+        try:
+            return raw.decode(enc, errors="ignore")
+        except LookupError:
+            continue
+    return raw.decode("utf-8", errors="ignore")
+
+
+def _html_to_text(html: str, max_chars: int = _FETCH_MAX_CHARS) -> str:
+    """去脚本/样式/标签，抽取正文纯文本；优先 <article>/<main> 容器。"""
+    text = _COMMENT_RE.sub(" ", html or "")
+    text = _NOISE_BLOCK_RE.sub(" ", text)
+
+    m = _ARTICLE_RE.search(text)
+    if m:
+        text = m.group(2)
+    else:
+        m = _BODY_RE.search(text)
+        if m:
+            text = m.group(1)
+
+    text = _BLOCK_END_RE.sub("\n", text)
+    text = _TAG_RE.sub(" ", text)
+    text = _html.unescape(text)
+    text = _INLINE_WS_RE.sub(" ", text)
+
+    lines = [ln.strip() for ln in text.splitlines()]
+    # 丢掉导航/按钮/版权这类短行，正文行通常更长
+    lines = [ln for ln in lines if len(ln) >= 8]
+    text = "\n".join(lines)
+    text = _MULTI_NL_RE.sub("\n\n", text).strip()
+    return text[:max_chars]
+
+
+async def fetch_page_text(
+    url: str,
+    timeout: float = _FETCH_TIMEOUT,
+    max_chars: int = _FETCH_MAX_CHARS,
+) -> str:
+    """抓取单个网页正文；失败/超时/非 HTML 一律返回空串，由调用方回退摘要。"""
+    link = (url or "").strip()
+    if not link.lower().startswith(("http://", "https://")):
+        return ""
+    host = (urllib.parse.urlparse(link).netloc or "").lower()
+    if any(h in host for h in _RESERVED_HOSTS):
+        return ""
+
+    cached = _PAGE_CACHE.get(link)
+    if cached and time.time() - cached[0] < PAGE_CACHE_TTL:
+        return cached[1]
+
+    try:
+        t = aiohttp.ClientTimeout(total=timeout, connect=min(2.0, timeout))
+        async with aiohttp.ClientSession(timeout=t, headers={"User-Agent": _FETCH_UA}) as session:
+            async with session.get(link, allow_redirects=True) as r:
+                if r.status != 200:
+                    return ""
+                ctype = (r.headers.get("Content-Type") or "").lower()
+                if "html" not in ctype and "text" not in ctype:
+                    return ""
+                raw = await r.content.read(_FETCH_MAX_BYTES)
+                charset = r.charset
+                if not charset:
+                    head = raw[:2048].decode("latin-1", "ignore")
+                    cm = _CHARSET_RE.search(head)
+                    charset = cm.group(1) if cm else None
+    except Exception as e:
+        log.debug(f"正文抓取失败 {link}: {e}")
+        return ""
+
+    text = _html_to_text(_decode_html(raw, charset), max_chars)
+    if len(_PAGE_CACHE) >= PAGE_CACHE_MAX:
+        _PAGE_CACHE.pop(next(iter(_PAGE_CACHE)))
+    _PAGE_CACHE[link] = (time.time(), text)
+    return text
+
+
+async def enrich_sources(
+    results: list["SearchResult"],
+    top_n: int = 3,
+    max_chars: int = _FETCH_MAX_CHARS,
+) -> int:
+    """并行抓取前 top_n 条结果的正文并写回 result.content；返回成功条数。"""
+    targets = [
+        r for r in (results or [])
+        if not getattr(r, "content", "")
+        and (getattr(r, "url", "") or "").startswith(("http://", "https://"))
+    ][:top_n]
+    if not targets:
+        return 0
+
+    texts = await asyncio.gather(
+        *(fetch_page_text(t.url, max_chars=max_chars) for t in targets),
+        return_exceptions=True,
+    )
+    filled = 0
+    for target, txt in zip(targets, texts):
+        if isinstance(txt, str) and len(txt) > 60:
+            target.content = txt
+            filled += 1
+    return filled
+
+
+# ═══════════════════════════════════════════════════════
+#  多跳检索：发现信息缺口后补查一次（最多 2 跳）
+# ═══════════════════════════════════════════════════════
+
+_COMPARE_HINT_RE = re.compile(r"(?:对比|比较|区别|差异|versus|vs\.?|VS)")
+_COMPARE_SPLIT_RE = re.compile(r"(?:对比|比较|区别|差异|versus|vs\.?|VS|和|与|、|及)")
+_KW_SPLIT_RE = re.compile(r"(?:对比|比较|区别|差异|versus|vs\.?|VS|和|与|及|的|在|中|里)")
+_KW_RE = re.compile(r"[A-Za-z][A-Za-z0-9.+_\-]{1,30}|[\u4e00-\u9fff]{2,}")
+_GAP_NOISE = {
+    "什么", "怎么", "如何", "为什么", "一下", "这个", "那个", "帮我", "请",
+    "介绍", "详细", "相关", "资料", "信息", "以及", "还有", "并且", "区别",
+    "差异", "对比", "比较", "分别", "各自",
+}
+_GAP_NOISE_RE = re.compile(r"(?:官方|来源|文档|链接|引用|说明|重点|给出|帮我|请|查一下)")
+
+
+def _comparison_entities(query: str) -> list[str]:
+    """把「A 和 B 的区别」拆成实体列表，用于分实体补查。"""
+    ents: list[str] = []
+    for part in _COMPARE_SPLIT_RE.split(query or ""):
+        seg = re.split(r"[，,。；;！!？?]", part)[0].strip()
+        seg = re.sub(r"^(?:一下|帮我|请|查一下|说明|重点)\s*", "", seg)
+        seg = re.sub(r"[的之]\s*$", "", seg).strip(" 　")
+        if seg in _GAP_NOISE:
+            continue
+        if 2 <= len(seg) <= 40:
+            ents.append(seg)
+    return list(dict.fromkeys(ents))
+
+
+def is_comparison_query(query: str) -> bool:
+    q = query or ""
+    return bool(_COMPARE_HINT_RE.search(q)) or len(_comparison_entities(q)) >= 2
+
+
+def _query_keywords(query: str) -> list[str]:
+    kws: list[str] = []
+    for chunk in _KW_SPLIT_RE.split(query or ""):
+        for tok in _KW_RE.findall(chunk):
+            tok = tok.strip("._-+ ")
+            if len(tok) < 2 or tok.lower() in _GAP_NOISE or _GAP_NOISE_RE.search(tok):
+                continue
+            kws.append(tok)
+    return list(dict.fromkeys(kws))
+
+
+def build_gap_queries(
+    query: str,
+    results: list["SearchResult"],
+    max_queries: int = 2,
+) -> list[str]:
+    """首轮结果没覆盖到的关键词 → 生成补充查询；对比类问题按实体拆开补查。"""
+    q = (query or "").strip()
+    if not q:
+        return []
+
+    corpus = " ".join(
+        f"{getattr(r, 'title', '')} {getattr(r, 'snippet', '')} {getattr(r, 'content', '')}".lower()
+        for r in (results or [])
+    )
+    keywords = _query_keywords(q)
+    uncovered = [k for k in keywords if k.lower() not in corpus]
+    entities = _comparison_entities(q)
+    entities = entities if len(entities) >= 2 else []
+
+    out: list[str] = []
+    if entities:
+        supplement = " ".join(k for k in uncovered if k not in entities)[:60]
+        for ent in entities[:max_queries]:
+            out.append(f"{ent} {supplement}".strip() if supplement else f"{ent} 详细介绍")
+    elif uncovered:
+        out.append(f"{q} {' '.join(uncovered[:3])}".strip())
+
+    normalized_query = re.sub(r"\s+", " ", q).strip().lower()
+    seen: set[str] = set()
+    final: list[str] = []
+    for cand in out:
+        cand = re.sub(r"\s+", " ", cand).strip()
+        key = cand.lower()
+        if not key or key == normalized_query or key in seen:
+            continue
+        seen.add(key)
+        final.append(cand)
+    return final[:max_queries]
+
+
+def rank_results(results: list["SearchResult"], fresh: bool = False) -> list["SearchResult"]:
+    """标注来源可信度并排序：时效查询保持时间序，其它查询让高可信来源轻微上浮。"""
+    for item in results:
+        score, label = score_credibility(getattr(item, "url", "") or "")
+        item.credibility = score
+        item.credibility_label = label
+    if not fresh and len(results) > 1:
+        results.sort(
+            key=lambda r: getattr(r, "relevance", 1.0) + 0.15 * getattr(r, "credibility", 0.5),
+            reverse=True,
+        )
+    return results
+
+
+# ═══════════════════════════════════════════════════════
 #  统一搜索接口
 # ═══════════════════════════════════════════════════════
 
@@ -779,6 +1067,10 @@ async def web_search(
         return SearchResponse(query=query, error=last_error or "未找到相关结果")
 
     merged = merged[: max(limit, MIN_USEFUL_RESULTS)]
+
+    # 标注来源可信度；非时效查询让高可信来源轻微上浮，时效查询保持时间序
+    rank_results(merged, fresh=_wants_fresh(query))
+
     resp = SearchResponse(
         query=query,
         results=merged,

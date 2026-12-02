@@ -28,7 +28,7 @@ var __async = (__this, __arguments, generator) => {
 };
 
 // src/expressions/VRMExpression.ts
-import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE from "../three/build/three.module.js";
 var VRMExpression = class extends THREE.Object3D {
   constructor(expressionName) {
     super();
@@ -160,7 +160,7 @@ var VRMExpression = class extends THREE.Object3D {
 };
 
 // src/expressions/VRMExpressionLoaderPlugin.ts
-import * as THREE4 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE4 from "../three/build/three.module.js";
 
 // src/utils/gltfExtractPrimitivesFromNode.ts
 function extractPrimitivesInternal(gltf, nodeIndex, node) {
@@ -476,7 +476,7 @@ var v0ExpressionMaterialColorMap = {
 };
 
 // src/expressions/VRMExpressionMaterialColorBind.ts
-import * as THREE2 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE2 from "../three/build/three.module.js";
 var _color = new THREE2.Color();
 var _VRMExpressionMaterialColorBind = class _VRMExpressionMaterialColorBind {
   constructor({
@@ -628,7 +628,7 @@ var VRMExpressionMorphTargetBind = class {
 };
 
 // src/expressions/VRMExpressionTextureTransformBind.ts
-import * as THREE3 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE3 from "../three/build/three.module.js";
 var _v2 = new THREE3.Vector2();
 var _VRMExpressionTextureTransformBind = class _VRMExpressionTextureTransformBind {
   constructor({
@@ -1053,7 +1053,7 @@ var VRMExpressionOverrideType = {
 };
 
 // src/firstPerson/VRMFirstPerson.ts
-import * as THREE5 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE5 from "../three/build/three.module.js";
 var _VRMFirstPerson = class _VRMFirstPerson {
   /**
    * Create a new VRMFirstPerson object.
@@ -1413,7 +1413,7 @@ var VRMFirstPersonMeshAnnotationType = {
 };
 
 // src/humanoid/helpers/VRMHumanoidHelper.ts
-import * as THREE6 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE6 from "../three/build/three.module.js";
 var _v3A = new THREE6.Vector3();
 var _v3B = new THREE6.Vector3();
 var _quatA = new THREE6.Quaternion();
@@ -1626,7 +1626,7 @@ var VRMHumanBoneParentMap = {
 };
 
 // src/humanoid/VRMRig.ts
-import * as THREE7 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE7 from "../three/build/three.module.js";
 
 // src/utils/quatInvertCompat.ts
 function quatInvertCompat(target) {
@@ -1774,7 +1774,7 @@ var VRMRig = class {
 };
 
 // src/humanoid/VRMHumanoidRig.ts
-import * as THREE8 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE8 from "../three/build/three.module.js";
 var _v3A3 = new THREE8.Vector3();
 var _quatA3 = new THREE8.Quaternion();
 var _boneWorldPos = new THREE8.Vector3();
@@ -2293,10 +2293,10 @@ var VRMHumanoidLoaderPlugin = class {
 };
 
 // src/lookAt/helpers/VRMLookAtHelper.ts
-import * as THREE11 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE11 from "../three/build/three.module.js";
 
 // src/lookAt/helpers/utils/FanBufferGeometry.ts
-import * as THREE9 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE9 from "../three/build/three.module.js";
 var FanBufferGeometry = class extends THREE9.BufferGeometry {
   constructor() {
     super();
@@ -2344,7 +2344,7 @@ var FanBufferGeometry = class extends THREE9.BufferGeometry {
 };
 
 // src/lookAt/helpers/utils/LineAndSphereBufferGeometry.ts
-import * as THREE10 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE10 from "../three/build/three.module.js";
 var LineAndSphereBufferGeometry = class extends THREE10.BufferGeometry {
   constructor() {
     super();
@@ -2488,10 +2488,10 @@ var VRMLookAtHelper = class extends THREE11.Group {
 };
 
 // src/lookAt/VRMLookAt.ts
-import * as THREE13 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE13 from "../three/build/three.module.js";
 
 // src/utils/getWorldQuaternionLite.ts
-import * as THREE12 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE12 from "../three/build/three.module.js";
 var _position = new THREE12.Vector3();
 var _scale = new THREE12.Vector3();
 function getWorldQuaternionLite(object, out) {
@@ -2712,7 +2712,7 @@ _VRMLookAt.EULER_ORDER = "YXZ";
 var VRMLookAt = _VRMLookAt;
 
 // src/lookAt/VRMLookAtBoneApplier.ts
-import * as THREE14 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE14 from "../three/build/three.module.js";
 var VEC3_POSITIVE_Z2 = new THREE14.Vector3(0, 0, 1);
 var _quatA6 = new THREE14.Quaternion();
 var _quatB3 = new THREE14.Quaternion();
@@ -2824,7 +2824,7 @@ var VRMLookAtBoneApplier = class {
 VRMLookAtBoneApplier.type = "bone";
 
 // src/lookAt/VRMLookAtExpressionApplier.ts
-import * as THREE15 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE15 from "../three/build/three.module.js";
 var VRMLookAtExpressionApplier = class {
   /**
    * Create a new {@link VRMLookAtExpressionApplier}.
@@ -3074,7 +3074,7 @@ var VRMLookAtTypeName = {
 };
 
 // src/meta/VRMMetaLoaderPlugin.ts
-import * as THREE16 from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import * as THREE16 from "../three/build/three.module.js";
 
 // src/utils/resolveURL.ts
 function resolveURL(url, path) {

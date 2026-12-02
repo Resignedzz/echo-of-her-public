@@ -9,6 +9,13 @@ import sqlite3
 
 from .config import DB_PATH
 
+# 语义召回的打分权重与相似度门槛（对外暴露，便于前端解释"为什么记得"）
+FACTS_WEIGHTS = {"semantic": 0.75, "importance": 0.15, "recency": 0.10}
+FACTS_MIN_COS = 0.30
+# 记忆强度（艾宾浩斯式衰减）参数
+FACTS_HALF_LIFE_BASE_DAYS = 30.0
+FACTS_DORMANT_RETENTION = 0.10
+
 _emotion_map_chars = None
 
 
@@ -58,6 +65,17 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_facts_session ON memory_facts(session_id);
         CREATE INDEX IF NOT EXISTS idx_facts_category ON memory_facts(session_id, category);
+
+        -- 记忆事实的语义向量（模型/维度变化时按 model 区分，可随时重建）
+        CREATE TABLE IF NOT EXISTS fact_vectors (
+            fact_id INTEGER PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            model TEXT NOT NULL,
+            dim INTEGER NOT NULL,
+            vec BLOB NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_fact_vectors_session ON fact_vectors(session_id, model);
 
         -- 人格档案表
         CREATE TABLE IF NOT EXISTS persona_profile (
@@ -550,6 +568,8 @@ def facts_save(session_id, fact, category="general", importance=0.5, source_msg_
                     "ref_count=ref_count+1, last_referenced=? WHERE id=?",
                     (new_text, new_importance, time.time(), row["id"]),
                 )
+                # 文本变了，旧向量必须失效，下次召回时重建
+                conn.execute("DELETE FROM fact_vectors WHERE fact_id=?", (row["id"],))
                 conn.commit()
                 return
         conn.execute(
@@ -605,6 +625,193 @@ def facts_search(session_id, query, limit=5):
     return [dict(r) for r in rows]
 
 
+def memory_strength(fact, now=None):
+    """记忆印记强度：重要度与被想起次数会显著延长半衰期。
+
+    retention = 0.5 ** (距上次想起的天数 / half_life)
+    half_life = 30 天 × (0.5 + 1.5×重要度) × (1 + 0.35×log2(1+次数))
+    核心记忆（重要度≥0.8 且被想起≥3 次）半衰期再翻倍。
+    """
+    import math
+
+    now = now or time.time()
+    created = float(fact.get("ts") or now)
+    last = float(fact.get("last_referenced") or 0)
+    anchor = max(created, last) if last else created
+    days = max(0.0, (now - anchor) / 86400.0)
+    importance = float(fact.get("importance") or 0.5)
+    refs = int(fact.get("ref_count") or 0)
+
+    half_life = FACTS_HALF_LIFE_BASE_DAYS * (0.5 + 1.5 * importance)
+    half_life *= 1.0 + 0.35 * math.log2(1 + refs)
+    is_core = importance >= 0.8 and refs >= 3
+    if is_core:
+        half_life *= 2.0
+
+    retention = max(0.0, min(1.0, 0.5 ** (days / half_life))) if half_life > 0 else 0.0
+    if is_core:
+        tier = "core"
+    elif retention >= 0.6:
+        tier = "active"
+    elif retention >= 0.3:
+        tier = "stable"
+    elif retention >= FACTS_DORMANT_RETENTION:
+        tier = "fading"
+    else:
+        tier = "dormant"
+
+    return {
+        "days": round(days, 1),
+        "age_days": round(max(0.0, (now - created) / 86400.0), 1),
+        "importance": round(importance, 3),
+        "ref_count": refs,
+        "half_life_days": round(half_life, 1),
+        "retention": round(retention, 3),
+        "tier": tier,
+    }
+
+
+def facts_semantic_search(session_id, query, limit=8, min_cos=FACTS_MIN_COS, max_facts=300):
+    """语义召回记忆事实。
+
+    返回带 match 解释的 facts 列表；向量后端未就绪时返回 None，
+    调用方应降级到字面匹配。副作用：顺手补齐缺失的向量。
+    """
+    if not query:
+        return None
+    from . import memory_vectors
+
+    if not memory_vectors.enabled():
+        return None
+
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT id, fact, category, importance, ref_count, last_referenced, ts
+        FROM memory_facts
+        WHERE session_id=? AND COALESCE(status,'active')='active'
+        LIMIT ?
+    """, (session_id, max_facts)).fetchall()
+    if not rows:
+        conn.close()
+        return []
+    facts = [dict(r) for r in rows]
+
+    model = memory_vectors.MODEL_TAG
+    stored = conn.execute(
+        "SELECT fact_id, dim, vec FROM fact_vectors WHERE session_id=? AND model=?",
+        (session_id, model),
+    ).fetchall()
+    conn.close()
+    vectors = {r["fact_id"]: (r["dim"], r["vec"]) for r in stored}
+
+    missing = [f for f in facts if f["id"] not in vectors]
+    if missing:
+        import numpy as np
+
+        encoded = memory_vectors.embed_texts([f["fact"] for f in missing])
+        if encoded is None:
+            return None
+        conn = get_db()
+        now = time.time()
+        for fact, vec in zip(missing, encoded):
+            blob = np.asarray(vec, dtype=np.float32).tobytes()
+            conn.execute(
+                "INSERT OR REPLACE INTO fact_vectors "
+                "(fact_id, session_id, model, dim, vec, updated_at) VALUES (?,?,?,?,?,?)",
+                (fact["id"], session_id, model, len(vec), blob, now),
+            )
+            vectors[fact["id"]] = (len(vec), blob)
+        conn.commit()
+        conn.close()
+
+    query_vec = memory_vectors.embed_query(query)
+    if query_vec is None:
+        return None
+
+    import numpy as np
+
+    now = time.time()
+    scored = []
+    for fact in facts:
+        entry = vectors.get(fact["id"])
+        if not entry:
+            continue
+        dim, blob = entry
+        cos = float(np.dot(np.frombuffer(blob, dtype=np.float32, count=dim), query_vec))
+        if cos < min_cos:
+            continue
+
+        strength = memory_strength(fact, now)
+        # 沉睡记忆不再参与召回，除非它本身很重要
+        if strength["tier"] == "dormant" and strength["importance"] < 0.8:
+            continue
+        retention = strength["retention"]
+        importance = strength["importance"]
+        breakdown = {
+            "semantic": round(FACTS_WEIGHTS["semantic"] * cos, 3),
+            "importance": round(FACTS_WEIGHTS["importance"] * importance, 3),
+            "recency": round(FACTS_WEIGHTS["recency"] * retention, 3),
+        }
+        score = sum(breakdown.values())
+        item = dict(fact)
+        item["score"] = round(score, 4)
+        item["match"] = {
+            "cosine": round(cos, 4),
+            "importance": round(importance, 3),
+            "recency": round(retention, 3),
+            "days": strength["days"],
+            "tier": strength["tier"],
+            "half_life_days": strength["half_life_days"],
+            "breakdown": breakdown,
+            "reason": f"语义相似 {cos:.2f} · 重要度 {importance:.1f} · 印记 {retention * 100:.0f}%",
+        }
+        scored.append(item)
+
+    scored.sort(key=lambda x: x["score"], reverse=True)
+    return scored[:limit]
+
+
+def facts_strength(session_id, limit=8, horizon_days=90, history_days=90):
+    """记忆强度与衰减曲线，供"记忆曲线"区域展示。"""
+    now = time.time()
+    facts = facts_load(session_id, limit=1000)
+    items = []
+    for fact in facts:
+        strength = memory_strength(fact, now)
+        created = float(fact.get("ts") or now)
+        last = float(fact.get("last_referenced") or 0)
+        anchor = max(created, last) if last else created
+        start = max(anchor, now - history_days * 86400.0)
+        end = now + horizon_days * 86400.0
+        span = max(1.0, end - start)
+        half_life = strength["half_life_days"] or 1.0
+
+        curve = []
+        for i in range(41):
+            at = start + span * i / 40.0
+            days = max(0.0, (at - anchor) / 86400.0)
+            curve.append(round(0.5 ** (days / half_life), 3))
+
+        now_index = max(0, min(40, int(round((now - start) / span * 40))))
+        items.append({
+            "id": fact["id"],
+            "fact": fact["fact"],
+            "category": fact["category"],
+            "importance": strength["importance"],
+            "ref_count": strength["ref_count"],
+            "retention": strength["retention"],
+            "tier": strength["tier"],
+            "half_life_days": strength["half_life_days"],
+            "days": strength["days"],
+            "score": round(0.6 * strength["retention"] + 0.4 * strength["importance"], 4),
+            "curve": curve,
+            "now_index": now_index,
+        })
+
+    items.sort(key=lambda x: x["score"], reverse=True)
+    return items[:limit]
+
+
 def facts_touch(session_id, fact_ids):
     if not fact_ids:
         return
@@ -621,6 +828,7 @@ def facts_touch(session_id, fact_ids):
 def facts_delete(session_id, fact_id):
     conn = get_db()
     conn.execute("DELETE FROM memory_facts WHERE session_id=? AND id=?", (session_id, fact_id))
+    conn.execute("DELETE FROM fact_vectors WHERE fact_id=?", (fact_id,))
     conn.commit()
     conn.close()
 

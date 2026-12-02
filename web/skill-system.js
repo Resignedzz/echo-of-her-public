@@ -310,6 +310,9 @@ const SkillSystem = (() => {
     if (!_skills.length) return null;
 
     const input = userInput.toLowerCase();
+    // 关于助手自身/寒暄的元问题交给普通对话，不触发检索、写作、代码技能
+    const META_ONLY = /(介绍一下你自己|介绍下你自己|介绍一下你|自我介绍一下|你是谁|你叫什么|你能做什么|你会做什么|你有什么功能)/;
+    if (META_ONLY.test(input)) return null;
     let bestMatch = null;
     let bestScore = 0;
 
@@ -343,13 +346,21 @@ const SkillSystem = (() => {
 
       // 疑问词 + 知识类关键词（什么是/为什么/怎么/如何） → 研究员技能
       if (skill.name === 'researcher') {
-        const questionPatterns = ['什么是', '为什么', '怎么', '如何', '介绍一下', '解释', '请问', '查一下', '研究', '调研'];
+        const questionPatterns = ['什么是', '为什么', '怎么', '如何', '解释', '请问', '查一下', '研究', '调研'];
         for (const p of questionPatterns) {
           if (input.includes(p)) {
             score += 0.2;
             break;
           }
         }
+      }
+
+      // 明确的动手意图才交给代码/写作技能，避免泛化关键词误触发
+      if (skill.name === 'coder' && /(计算|算一下|求和|统计|图表|画图|写.{0,6}代码|用.{0,6}python|运行.{0,6}代码|调试|debug|实现.{0,6}算法)/.test(input)) {
+        score += 0.3;
+      }
+      if (skill.name === 'writer' && /(写|撰写|起草|润色|生成).{0,6}(文章|报告|周报|总结|文案|邮件|稿|科普)/.test(input)) {
+        score += 0.3;
       }
 
       if (score > bestScore) {

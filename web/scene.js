@@ -1,5 +1,5 @@
-import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
-import { GLTFLoader } from 'https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
+import * as THREE from './lib/three/build/three.module.js';
+import { GLTFLoader } from './lib/three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from './meshopt_decoder.module.js';
 import { ParticleCharacter } from './particle-character.js?v=66';
 import { VRMLoaderPlugin, VRMUtils } from './lib/three-vrm/three-vrm.module.js';
