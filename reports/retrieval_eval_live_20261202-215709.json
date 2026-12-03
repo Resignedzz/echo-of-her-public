@@ -1,0 +1,130 @@
+{
+  "mode": "live",
+  "depth": "brief",
+  "total": 5,
+  "passed": 4,
+  "pass_rate": 0.8,
+  "avg_coverage": 0.8,
+  "avg_source_count": 3.2,
+  "avg_latency": 8.196000000000002,
+  "citation_rate": 1.0,
+  "cases": [
+    {
+      "id": "kb-01",
+      "category": "knowledge",
+      "question": "什么是人工智能？",
+      "passed": false,
+      "success": true,
+      "coverage": 0.333,
+      "matched_points": [
+        "人工智能"
+      ],
+      "missing_points": [
+        "机器学习",
+        "深度学习"
+      ],
+      "source_count": 3,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 0,
+      "latency": 5.78,
+      "answer_chars": 115
+    },
+    {
+      "id": "kb-02",
+      "category": "knowledge",
+      "question": "机器学习分为哪几类？",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "监督学习",
+        "无监督学习",
+        "强化学习"
+      ],
+      "missing_points": [],
+      "source_count": 3,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 1,
+      "latency": 7.03,
+      "answer_chars": 92
+    },
+    {
+      "id": "kb-03",
+      "category": "knowledge",
+      "question": "深度学习常见的网络结构有哪些",
+      "passed": true,
+      "success": true,
+      "coverage": 0.667,
+      "matched_points": [
+        "卷积神经网络",
+        "循环神经网络"
+      ],
+      "missing_points": [
+        "Transformer"
+      ],
+      "source_count": 3,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 1,
+      "latency": 6.18,
+      "answer_chars": 208
+    },
+    {
+      "id": "kb-04",
+      "category": "knowledge",
+      "question": "量子计算的原理是什么",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "量子比特",
+        "叠加",
+        "纠缠"
+      ],
+      "missing_points": [],
+      "source_count": 3,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 1,
+      "latency": 6.67,
+      "answer_chars": 137
+    },
+    {
+      "id": "kb-05",
+      "category": "knowledge",
+      "question": "量子比特和经典比特有什么区别",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "量子比特",
+        "经典比特",
+        "叠加态"
+      ],
+      "missing_points": [],
+      "source_count": 4,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 2,
+      "multi_hop": true,
+      "fulltext_sources": 0,
+      "latency": 15.32,
+      "answer_chars": 134
+    }
+  ]
+}

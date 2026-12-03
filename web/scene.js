@@ -596,6 +596,7 @@ function loadAvatar(url) {
       _enableSkinningOnModel(model);
     }
     window.__model = model; window.__THREE = THREE; window.__scene = scene; window.__camera = cam;
+    window.__echoAvatarReady = true;
 
     // 启动姿态识别（mimic.js 只做手势识别→动作交互，不再模仿用户骨骼）
     setTimeout(() => window.EchoMimic?.start(), 2000);
@@ -868,7 +869,8 @@ function _updateLipSync(delta, t) {
   const em = currentVRM.expressionManager;
   if (!em) return;
 
-  const intensity = vI;
+  // 语速/音量在句内自然起伏（无音频分析时的近似），避免整句同一开口幅度
+  const intensity = vI * (0.72 + 0.28 * (0.5 + 0.5 * Math.sin(t * 2.7 + Math.sin(t * 0.9) * 1.6)));
   
   // 没有说话时，嘴慢慢回到闭合
   if (intensity < 0.05) {
@@ -1152,10 +1154,7 @@ function animate() {
     if (!currentVRM) {
       ExpressionSystem.update(t, dt);
     }
-    // 自碰撞检测（防穿模）— 更新持久化偏移量
-    if (currentVRM) {
-      _updateCollisionOffset();
-    }
+    // 自碰撞修正与接触 IK 已收口到 BodyController.update 的物理后处理/IK 层
 
     // ── 动作模仿已关闭：不再把用户骨骼复制到 VRM ──
     // 摄像头只用于"识别用户动作 → 触发预设动作交互"（见 mimic.js 的 _detectGesture）
@@ -1187,6 +1186,7 @@ function animate() {
   // Ground glow breathes with voice
   gglow.intensity = 0.12 + vI * 0.15 + Math.sin(t * 1.2) * 0.03;
 
+  // ── 渲染 ──
   ren.render(scene, cam);
 }
 animate();
@@ -2005,6 +2005,8 @@ window.setMood = m => {
   setTimeout(() => { mood = 'neutral'; if (particleChar) particleChar.setMood('neutral'); }, 8000);
 };
 window.setVoiceIntensity = v => { tvI = Math.max(0, Math.min(1, v)); };
+window.getMood = () => mood;
+window.getVoiceIntensity = () => vI;
 window.loadAvatar = loadAvatar;
 window.toggleFaceCamSync = toggleFaceCamSync;
 
@@ -3093,15 +3095,21 @@ const AnimationPresets = (() => {
         f.rotation.z = (brFr?.z || 0) + Math.sin(el * 7) * 0.04;
       }
     },
-    // 点头
-    nod(el) {
+    // 点头：加起落包络，避免结束时被硬切回基准姿态
+    nod(el, total) {
       const h = gb('head');
-      if (h) h.rotation.x = (baseRot.get(h)?.x || 0) + Math.sin(el * Math.PI * 3) * 0.15;
+      if (!h) return;
+      const dur = total || 0.9;
+      const env = Math.sin(Math.PI * Math.min(el / dur, 1));
+      h.rotation.x = (baseRot.get(h)?.x || 0) + Math.sin(el * Math.PI * 3) * 0.15 * env;
     },
-    // 摇头
-    shake(el) {
+    // 摇头：同样用包络收尾
+    shake(el, total) {
       const h = gb('head');
-      if (h) h.rotation.y = (baseRot.get(h)?.y || 0) + Math.sin(el * Math.PI * 4) * 0.2;
+      if (!h) return;
+      const dur = total || 1.0;
+      const env = Math.sin(Math.PI * Math.min(el / dur, 1));
+      h.rotation.y = (baseRot.get(h)?.y || 0) + Math.sin(el * Math.PI * 4) * 0.2 * env;
     },
     // 害羞：低头 + 偏头
     shy(el, total) {
@@ -3148,18 +3156,18 @@ const AnimationPresets = (() => {
       const p = ease(Math.min(el / (total * 0.3), 1)) * (1 - ease(Math.max(0, (el - total * 0.7) / (total * 0.3))));
       const la = gb('leftArm'), ra = gb('rightArm'), lf = gb('leftForeArm'), rf = gb('rightForeArm');
       const h = gb('head'), brR = baseRot.get(ra), brL = baseRot.get(la);
-      // 方向修正：rightArm base=-0.85 + 0.75 = -0.10 (几乎水平)；leftArm +0.85 - 0.75 = +0.10
+      // 方向修正：rightArm base=-0.85 + 1.75 = +0.90（举过头顶）；leftArm +0.85 - 1.75 = -0.90
       if (ra) {
-        ra.rotation.z = (brR?.z || 0) + 0.75 * p + Math.sin(el * 4) * 0.08;
-        ra.rotation.x = (brR?.x || 0) + 0.35 * p + Math.sin(el * 4) * 0.08;
+        ra.rotation.z = (brR?.z || 0) + 1.75 * p + Math.sin(el * 4) * 0.06;
+        ra.rotation.x = (brR?.x || 0) + 0.15 * p + Math.sin(el * 4) * 0.08;
       }
       if (la) {
-        la.rotation.z = (brL?.z || 0) - 0.75 * p - Math.sin(el * 4) * 0.08;
-        la.rotation.x = (brL?.x || 0) + 0.35 * p + Math.sin(el * 4 + 0.5) * 0.08;
+        la.rotation.z = (brL?.z || 0) - 1.75 * p - Math.sin(el * 4) * 0.06;
+        la.rotation.x = (brL?.x || 0) + 0.15 * p + Math.sin(el * 4 + 0.5) * 0.08;
       }
-      if (rf) rf.rotation.y = (baseRot.get(rf)?.y || 0) + 0.6 * p;
-      if (lf) lf.rotation.y = (baseRot.get(lf)?.y || 0) - 0.6 * p;
-      if (h) h.rotation.x = (baseRot.get(h)?.x || 0) - 0.1 * p;
+      if (rf) rf.rotation.y = (baseRot.get(rf)?.y || 0) + 0.35 * p;
+      if (lf) lf.rotation.y = (baseRot.get(lf)?.y || 0) - 0.35 * p;
+      if (h) h.rotation.x = (baseRot.get(h)?.x || 0) - 0.15 * p;
     },
     // ═══════════════════════════════════════════════════════════════════
     //  友好问候（左手 wave 镜像，更克制，适合打招呼）
@@ -3263,6 +3271,7 @@ const AnimationPresets = (() => {
   // ═══════════════════════════════════════════════════════════════════════
   const _specs = new Map();       // name → 已注册规格
   const _durations = new Map();   // name → 时长（覆盖 play() 内硬编码表）
+  const _contactSpecs = new Map(); // name → 接触目标（元数据，IK 层消费）
 
   const _easeFn = { ..._easings, linear: t => t };
 
@@ -3291,6 +3300,126 @@ const AnimationPresets = (() => {
   ]);
 
   const _clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // ═══ 接触目标元数据（contacts）═══
+  // offset / handAim / elbow 均使用锚点朝向坐标：[右, 上, 前]，单位为米。
+  // "右"分量会按手侧镜像（左手取负），因此左右对称动作只写一份偏移即可。
+  const CONTACT_LIMITS = {
+    maxOffset: 1.0, maxAim: 2.0, maxOscAmp: 0.2,
+    minOscFreq: 0.1, maxOscFreq: 15,
+  };
+  const CONTACT_ANCHORS = new Set(['head', 'chest']);
+  const CONTACT_OSC_AXES = new Set(['right', 'up', 'forward']);
+  const HAND_POSES = new Set(['heart', 'point', 'cheek']);
+
+  const _isNum = v => typeof v === 'number' && Number.isFinite(v);
+  const _isVec3 = v => Array.isArray(v) && v.length === 3 && v.every(_isNum);
+  const _clampVec3 = (v, limit) =>
+    [_clamp(v[0], -limit, limit), _clamp(v[1], -limit, limit), _clamp(v[2], -limit, limit)];
+
+  // 校验并补默认值；错误写入 errors，返回 null 表示该条接触不可用
+  function _normContact(raw, index, duration, errors) {
+    const at = `contacts[${index}]`;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      errors.push(`${at}: 必须是对象`);
+      return null;
+    }
+    if (raw.side !== 'left' && raw.side !== 'right') {
+      errors.push(`${at}.side 必须为 left 或 right`);
+      return null;
+    }
+    const anchor = raw.anchor ?? 'head';
+    if (!CONTACT_ANCHORS.has(anchor)) {
+      errors.push(`${at}.anchor 必须为 head 或 chest`);
+      return null;
+    }
+    const offset = raw.offset === undefined ? [0, 0, 0] : raw.offset;
+    if (!_isVec3(offset)) {
+      errors.push(`${at}.offset 必须是 [右, 上, 前] 三个数字`);
+      return null;
+    }
+    let handAim = null;
+    if (raw.handAim !== undefined) {
+      if (!_isVec3(raw.handAim)) {
+        errors.push(`${at}.handAim 必须是 [右, 上, 前] 三个数字`);
+        return null;
+      }
+      handAim = _clampVec3(raw.handAim, CONTACT_LIMITS.maxAim);
+    }
+    const elbow = raw.elbow === undefined ? [0.45, 0.55, 0.05] : raw.elbow;
+    if (!_isVec3(elbow)) {
+      errors.push(`${at}.elbow 必须是 [外, 下, 前] 三个数字`);
+      return null;
+    }
+    let handPose = null;
+    if (raw.handPose !== undefined) {
+      if (typeof raw.handPose !== 'string' || !HAND_POSES.has(raw.handPose)) {
+        errors.push(`${at}.handPose 仅支持: ${Array.from(HAND_POSES).join('/')}`);
+        return null;
+      }
+      handPose = raw.handPose;
+    }
+    const weight = raw.weight === undefined ? 1 : Number(raw.weight);
+    if (!_isNum(weight) || weight < 0 || weight > 1) {
+      errors.push(`${at}.weight 需在 0~1`);
+      return null;
+    }
+    let osc = null;
+    if (raw.osc !== undefined) {
+      const o = raw.osc;
+      if (!o || typeof o !== 'object' || !CONTACT_OSC_AXES.has(o.axis)) {
+        errors.push(`${at}.osc.axis 必须为 right/up/forward`);
+        return null;
+      }
+      const amp = Number(o.amp ?? 0);
+      const freq = Number(o.freq ?? 1);
+      const base = Number(o.base ?? 0);
+      const start = Number(o.start ?? 0);
+      if (!_isNum(amp) || Math.abs(amp) > CONTACT_LIMITS.maxOscAmp) {
+        errors.push(`${at}.osc.amp 需在 ±${CONTACT_LIMITS.maxOscAmp} 米内`);
+        return null;
+      }
+      if (!_isNum(freq) || freq < CONTACT_LIMITS.minOscFreq || freq > CONTACT_LIMITS.maxOscFreq) {
+        errors.push(`${at}.osc.freq 需在 ${CONTACT_LIMITS.minOscFreq}~${CONTACT_LIMITS.maxOscFreq} Hz`);
+        return null;
+      }
+      if (!_isNum(base) || Math.abs(base) > CONTACT_LIMITS.maxOffset) {
+        errors.push(`${at}.osc.base 需在 ±${CONTACT_LIMITS.maxOffset} 米内`);
+        return null;
+      }
+      if (!_isNum(start) || start < 0 || start > duration) {
+        errors.push(`${at}.osc.start 需在 0~${duration} 秒`);
+        return null;
+      }
+      osc = { axis: o.axis, amp, freq, base, start };
+    }
+    return {
+      side: raw.side,
+      anchor,
+      offset: _clampVec3(offset, CONTACT_LIMITS.maxOffset),
+      handAim,
+      elbow: _clampVec3(elbow, CONTACT_LIMITS.maxOffset),
+      handPose,
+      weight,
+      osc,
+    };
+  }
+
+  // 解析动作的 contacts 字段；返回 { contacts, errors }
+  function _parseContacts(raw, duration) {
+    const errors = [];
+    if (raw === undefined) return { contacts: null, errors };
+    if (!Array.isArray(raw)) {
+      errors.push('contacts 必须是数组');
+      return { contacts: null, errors };
+    }
+    const contacts = [];
+    raw.forEach((item, i) => {
+      const c = _normContact(item, i, duration, errors);
+      if (c) contacts.push(c);
+    });
+    return { contacts, errors };
+  }
 
   // 轨道标准化：支持关键帧数组 / raise-hold-release 简写
   function _normKeys(def, dur) {
@@ -3408,6 +3537,9 @@ const AnimationPresets = (() => {
         errors.push(`duration 需在 ${LIMITS.minDuration}~${LIMITS.maxDuration} 秒`);
       }
     }
+    const dur = _clamp(Number(spec.duration) || 1.8, LIMITS.minDuration, LIMITS.maxDuration);
+    const contactResult = _parseContacts(spec.contacts, dur);
+    errors.push(...contactResult.errors);
     if (errors.length) return { ok: false, errors };
 
     const name = spec.name;
@@ -3416,7 +3548,6 @@ const AnimationPresets = (() => {
     }
 
     const fn = _compile(spec);
-    const dur = _clamp(Number(spec.duration) || 1.8, LIMITS.minDuration, LIMITS.maxDuration);
     const tr = spec.transition || {};
     actions[name] = fn;
     _durations.set(name, dur);
@@ -3427,6 +3558,11 @@ const AnimationPresets = (() => {
       layerDelay: _clamp(Number(tr.layerDelay) || 1.0, 0, 3),
     };
     _specs.set(name, { ...spec, duration: dur });
+    if (contactResult.contacts && contactResult.contacts.length) {
+      _contactSpecs.set(name, contactResult.contacts);
+    } else {
+      _contactSpecs.delete(name);
+    }
     return { ok: true, errors: [], name };
   }
 
@@ -3444,9 +3580,220 @@ const AnimationPresets = (() => {
     if (!_specs.has(name)) return false;
     delete actions[name];
     _durations.delete(name);
+    _contactSpecs.delete(name);
     delete _actionConfig[name];
     _specs.delete(name);
     return true;
+  }
+
+  // ═══ 接触类动作：两骨骼手臂 IK ═══
+  // 目标点相对头部/胸部骨骼计算，避免不同模型比例下手落在错误位置。
+  const _ikUp = new THREE.Vector3(0, 1, 0);
+  let _faceSign = null;
+
+  function calibrateFaceSign() {
+    if (!bones.head || !model) return;
+    const q = bones.head.getWorldQuaternion(new THREE.Quaternion());
+    const axis = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    const headPos = bones.head.getWorldPosition(new THREE.Vector3());
+    const camDir = cam.position.clone().sub(headPos);
+    camDir.y = 0;
+    _faceSign = axis.dot(camDir) >= 0 ? 1 : -1;
+  }
+
+  // 锚点朝向坐标：F=面朝方向（水平），R=观察者右侧，U=世界上方
+  function _contactFrame(anchorName) {
+    const anchor = anchorName === 'chest'
+      ? (bones.chest || bones.spine || bones.head)
+      : (bones.head || bones.chest);
+    if (!anchor) return null;
+    const q = anchor.getWorldQuaternion(new THREE.Quaternion());
+    const f = new THREE.Vector3(0, 0, _faceSign).applyQuaternion(q);
+    f.y = 0;
+    if (f.lengthSq() < 1e-6) f.set(0, 0, -1);
+    f.normalize();
+    const r = new THREE.Vector3().crossVectors(f, _ikUp).normalize();
+    return {
+      pos: anchor.getWorldPosition(new THREE.Vector3()),
+      f, r, u: _ikUp,
+    };
+  }
+
+  function _contactSideSign(side) { return side === 'right' ? 1 : -1; }
+
+  // [右, 上, 前] 元数据 → 世界坐标；"右"分量按手侧镜像
+  function _contactTarget(c, frame, el) {
+    const sign = _contactSideSign(c.side);
+    const target = frame.pos.clone()
+      .addScaledVector(frame.r, c.offset[0] * sign)
+      .addScaledVector(frame.u, c.offset[1])
+      .addScaledVector(frame.f, c.offset[2]);
+    if (c.osc) {
+      const phase = Math.max(0, el - c.osc.start);
+      const value = c.osc.base + c.osc.amp * Math.abs(Math.sin(phase * Math.PI * c.osc.freq));
+      if (c.osc.axis === 'right') target.addScaledVector(frame.r, value * sign);
+      else if (c.osc.axis === 'up') target.addScaledVector(frame.u, value);
+      else target.addScaledVector(frame.f, value);
+    }
+    return target;
+  }
+
+  // [外, 下, 前] 相对肩部的肘部极向
+  function _contactPole(c, frame, shoulder) {
+    const sign = _contactSideSign(c.side);
+    return shoulder.clone()
+      .addScaledVector(frame.r, c.elbow[0] * sign)
+      .addScaledVector(frame.u, -c.elbow[1])
+      .addScaledVector(frame.f, c.elbow[2]);
+  }
+
+  function _contactHandDir(c, frame) {
+    const sign = _contactSideSign(c.side);
+    return frame.r.clone().multiplyScalar(c.handAim[0] * sign)
+      .addScaledVector(frame.u, c.handAim[1])
+      .addScaledVector(frame.f, c.handAim[2]);
+  }
+
+  // 把骨骼的局部 +Y（或实际子骨骼方向）转向目标方向
+  function aimBone(bone, child, dirWorld, strength) {
+    if (!bone || !child) return;
+    const localDir = child.position.clone();
+    if (localDir.lengthSq() < 1e-8) return;
+    localDir.normalize();
+    const parentInv = bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const v = dirWorld.clone().normalize().applyQuaternion(parentInv);
+    const solved = new THREE.Quaternion().setFromUnitVectors(localDir, v);
+    if (strength >= 1) bone.quaternion.copy(solved);
+    else bone.quaternion.slerp(solved, Math.max(0, strength));
+  }
+
+  // 两骨骼解析 IK：肩固定，解出肘部位置，再分别对准上臂与前臂
+  function solveArmIK(side, target, poleWorld, strength) {
+    const upper = bones[side + 'Arm'];
+    const fore = bones[side + 'ForeArm'];
+    const hand = bones[side + 'Hand'];
+    if (!upper || !fore) return;
+    model.updateMatrixWorld(true);
+    const S = upper.getWorldPosition(new THREE.Vector3());
+    const E = fore.getWorldPosition(new THREE.Vector3());
+    const W = (hand || fore).getWorldPosition(new THREE.Vector3());
+    const L1 = S.distanceTo(E);
+    const L2 = E.distanceTo(W);
+    if (L1 < 1e-4 || L2 < 1e-4) return;
+    const toT = target.clone().sub(S);
+    let d = toT.length();
+    if (d < 1e-5) return;
+    d = Math.min(Math.max(d, Math.abs(L1 - L2) + 1e-3), L1 + L2 - 1e-3);
+    const axis = toT.clone().normalize();
+    const a = (L1 * L1 - L2 * L2 + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(L1 * L1 - a * a, 0));
+    const perp = poleWorld.clone().sub(S);
+    perp.addScaledVector(axis, -perp.dot(axis));
+    if (perp.lengthSq() < 1e-6) perp.set(0, -1, 0);
+    perp.normalize();
+    const elbow = S.clone().addScaledVector(axis, a).addScaledVector(perp, h);
+
+    aimBone(upper, fore, elbow.clone().sub(S), strength);
+    model.updateMatrixWorld(true);
+    const E2 = fore.getWorldPosition(new THREE.Vector3());
+    aimBone(fore, hand || fore, target.clone().sub(E2), strength);
+    model.updateMatrixWorld(true);
+  }
+
+  // 消费动作的 contacts 元数据；返回实际求解的接触数
+  function applyContactIK(name, el, strength) {
+    if (!model || !bones.head) return 0;
+    if (_faceSign === null) calibrateFaceSign();
+    const contacts = _contactSpecs.get(name);
+    if (!contacts || !contacts.length) return 0;
+    const frames = new Map();
+    let applied = 0;
+    for (const c of contacts) {
+      const w = strength * c.weight;
+      if (w <= 0) continue;
+      const upper = bones[c.side + 'Arm'];
+      if (!upper) continue;
+      let frame = frames.get(c.anchor);
+      if (!frame) {
+        frame = _contactFrame(c.anchor);
+        if (frame) frames.set(c.anchor, frame);
+      }
+      if (!frame) continue;
+      const shoulder = upper.getWorldPosition(new THREE.Vector3());
+      solveArmIK(c.side, _contactTarget(c, frame, el), _contactPole(c, frame, shoulder), w);
+      // 手掌朝向：避免掌心朝外像挥手
+      if (c.handAim) {
+        const hand = bones[c.side + 'Hand'];
+        const finger = currentVRM?.humanoid?.getNormalizedBoneNode?.(c.side + 'MiddleProximal');
+        if (hand && finger) {
+          const dir = _contactHandDir(c, frame);
+          if (dir.lengthSq() > 1e-8) aimBone(hand, finger, dir, w);
+        }
+      }
+      if (c.handPose) applyHandPose(c.handPose, c.side, w);
+      model.updateMatrixWorld(true);
+      applied++;
+    }
+    return applied;
+  }
+
+  // 比心的手指姿态：中/无名/小指蜷起，食指内弯、拇指内收
+  function poseHeartFingers(side, strength) {
+    const sign = side === 'right' ? -1 : 1;
+    const add = (key, axis, value) => {
+      const b = bones[key];
+      if (b) b.rotation[axis] += value * sign * strength;
+    };
+    for (const f of ['Middle', 'Ring', 'Little']) {
+      add(side + f + '1', 'y', 1.15);
+      add(side + f + '2', 'y', 0.95);
+      add(side + f + '3', 'y', 0.60);
+    }
+    add(side + 'Index1', 'z', 0.28);
+    add(side + 'Index1', 'y', 0.10);
+    add(side + 'Thumb1', 'y', 0.85);
+    add(side + 'Thumb2', 'y', 0.55);
+  }
+
+  // 指向：食指伸直，其余三指蜷起，拇指内收
+  function posePointFingers(side, strength) {
+    const sign = side === 'right' ? -1 : 1;
+    const add = (key, axis, value) => {
+      const b = bones[key];
+      if (b) b.rotation[axis] += value * sign * strength;
+    };
+    for (const f of ['Middle', 'Ring', 'Little']) {
+      add(side + f + '1', 'y', 1.15);
+      add(side + f + '2', 'y', 0.95);
+      add(side + f + '3', 'y', 0.60);
+    }
+    add(side + 'Thumb1', 'y', 0.55);
+    add(side + 'Thumb2', 'y', 0.35);
+  }
+
+  // 贴脸：手指虚握，掌根贴住脸颊
+  function poseCheekFingers(side, strength) {
+    const sign = side === 'right' ? -1 : 1;
+    const add = (key, axis, value) => {
+      const b = bones[key];
+      if (b) b.rotation[axis] += value * sign * strength;
+    };
+    for (const f of ['Middle', 'Ring', 'Little']) {
+      add(side + f + '1', 'y', 0.55);
+      add(side + f + '2', 'y', 0.45);
+      add(side + f + '3', 'y', 0.25);
+    }
+    add(side + 'Index1', 'z', 0.12);
+    add(side + 'Index1', 'y', 0.05);
+    add(side + 'Thumb1', 'y', 0.35);
+    add(side + 'Thumb2', 'y', 0.25);
+  }
+
+  // 手型预设
+  function applyHandPose(pose, side, strength) {
+    if (pose === 'heart') poseHeartFingers(side, strength);
+    else if (pose === 'point') posePointFingers(side, strength);
+    else if (pose === 'cheek') poseCheekFingers(side, strength);
   }
 
   function update(t) {
@@ -3507,12 +3854,31 @@ const AnimationPresets = (() => {
     }
   }
 
+  // IK 层入口：由 BodyController 在碰撞修正之后调用
+  function solveContacts(t, weight = 1) {
+    if (!current) return null;
+    const el = t - startTime;
+    const trans = (_transitioning && _transitionMode === 'in')
+      ? Math.min(1, Math.max(0, _transEase(Math.min((t - _transStartTime) / Math.max(_transDuration, 1e-3), 1))))
+      : 1;
+    const strength = trans * Math.max(0, Math.min(1, weight));
+    if (strength <= 0) return null;
+    const applied = applyContactIK(current, el, strength);
+    return applied ? { action: current, applied, strength } : null;
+  }
+
   function resetBones() { baseRot.forEach((rot, b) => b.rotation.copy(rot)); }
 
   function play(name, opts = {}) {
     if (!actions[name] || !model || placeholder) return;
     
-    const priority = opts.priority ?? _specs.get(name)?.priority ?? 1;   // 1=camera, 2=chat-mood, 3=chat-keyword
+    // 数字优先级与分层权重取较大值：确保 action(4) > speech(3) > emotion(2)，
+    // 避免关键词动作和句子手势同为 3 时互相抢占。
+    let priority = opts.priority ?? _specs.get(name)?.priority ?? 1;
+    const layerWeight = window.BodyController && window.BodyController.layerWeight;
+    if (opts.layer && typeof layerWeight === 'function') {
+      priority = Math.max(priority, layerWeight(opts.layer));
+    }
     const source = opts.source ?? _specs.get(name)?.source ?? 'camera';
     
     // ══════ 冲突仲裁层 ══════
@@ -3550,7 +3916,8 @@ const AnimationPresets = (() => {
     window._mimicBlocked = true;   // 仲裁：动作系统抢占模仿
     startTime = clock.getElapsedTime();
     duration = _durations.get(name)
-      || ({ clap: 2, cheer: 2, hello: 1.5, hardWave: 1.2, whisperWave: 1.8, quickWave: 0.8 }[name] || 1.8);
+      || ({ clap: 2, cheer: 2, hello: 1.5, hardWave: 1.2, whisperWave: 1.8, quickWave: 0.8,
+            nod: 0.9, shake: 1.0, tilt_head: 1.4, think: 2.2, shy: 2.2 }[name] || 1.8);
     
     // 配置入场过渡
     const cfg = _actionConfig[name];
@@ -3597,10 +3964,61 @@ const AnimationPresets = (() => {
     }
   }
 
+  // 代码动作的接触元数据：与 JSON contacts 共用同一 schema
+  const _BUILTIN_CONTACTS = {
+    think: {
+      duration: 2.2,
+      contacts: [{
+        side: 'right', anchor: 'head',
+        offset: [0.01, -0.025, 0.10],
+        handAim: [0.15, 1, 0.15],
+      }],
+    },
+    clap: {
+      duration: 2.0,
+      contacts: [
+        {
+          side: 'right', anchor: 'chest',
+          offset: [0.01, 0.10, 0.30],
+          handAim: [0, 1, 0.35],
+          elbow: [0.15, 0.95, 0.02],
+          osc: { axis: 'right', amp: 0.06, freq: 5, start: 0.35 },
+        },
+        {
+          side: 'left', anchor: 'chest',
+          offset: [0.01, 0.10, 0.30],
+          handAim: [0, 1, 0.35],
+          elbow: [0.15, 0.95, 0.02],
+          osc: { axis: 'right', amp: 0.06, freq: 5, start: 0.35 },
+        },
+      ],
+    },
+    shy: {
+      duration: 2.2,
+      contacts: [{
+        side: 'right', anchor: 'head',
+        offset: [0.075, -0.02, 0.075],
+        handAim: [-0.2, 1, 0.1],
+        elbow: [0.55, 0.75, 0.10],
+        handPose: 'cheek',
+      }],
+    },
+  };
+  for (const [name, def] of Object.entries(_BUILTIN_CONTACTS)) {
+    const builtin = _parseContacts(def.contacts, def.duration);
+    if (builtin.errors.length) {
+      console.warn('[echo-action] 内置接触元数据无效', name, builtin.errors);
+    } else if (builtin.contacts && builtin.contacts.length) {
+      _contactSpecs.set(name, builtin.contacts);
+    }
+  }
+
   return { 
     update, 
     play, 
     updateOutTransition,
+    solveContacts,
+    hasContacts: name => _contactSpecs.has(name),
     isTransitioning: () => _transitioning,
     // JSON 动作系统
     registerAction,
@@ -3612,6 +4030,8 @@ const AnimationPresets = (() => {
 // ═══ 具身控制：分层仲裁入口（P3.1）═══
 // 旧的 window.playAction / echoActions.play / 双击互动都从这里进入，
 // 每帧的身体推进也只保留 BodyController.update 一个入口。
+// 纯头部动作：不应把 arms 标记为占用，否则说话手势/意图层会被无谓压制
+const _HEAD_ONLY_ACTIONS = new Set(['nod', 'shake', 'tilt_head']);
 BodyController.init({
   update(t) {
     PoseSystem.apply(t);
@@ -3619,7 +4039,17 @@ BodyController.init({
     AnimationPresets.update(t);
     AnimationPresets.updateOutTransition(t);
     IdleActions.update(t);         // 待机随机小动作
+    IdleLife.apply(t);             // 持续生命层：呼吸/重心/说话节拍/聆听姿态
+    if (window.BodyIntent) window.BodyIntent.update(t);   // 意图层：有理由、有时机地选择动作
     if (window.Proprioception) window.Proprioception.tick(t);         // P3.3 限位 + 100ms 状态采样
+  },
+  // 物理后处理：自碰撞偏移累积（必须在动作写入之后）
+  physics() {
+    if (currentVRM) _updateCollisionOffset();
+  },
+  // IK 层：在碰撞修正之后解 contacts 目标，权重由 BodyController 仲裁
+  solveIK(t, weight) {
+    return AnimationPresets.solveContacts(t, weight);
   },
   request(name, opts) {
     return AnimationPresets.play(name, opts);
@@ -3631,7 +4061,16 @@ BodyController.init({
       if (_faceCamEnabled && _faceCamActive) return 'interaction';
       return AnimationPresets._currentName ? 'action' : 'reflex';
     },
-    arms: () => (AnimationPresets._currentName ? 'action' : 'base'),
+    arms: () => {
+      const cur = AnimationPresets._currentName;
+      return cur && !_HEAD_ONLY_ACTIONS.has(cur) ? 'action' : 'base';
+    },
+    // 手部链由接触 IK 层接管（动作声明了 contacts 时）
+    hands: () => {
+      const cur = AnimationPresets._currentName;
+      if (!cur) return 'base';
+      return AnimationPresets.hasContacts(cur) ? 'ik' : 'action';
+    },
     mouth: () => (vI > 0.12 ? 'speech' : 'base'),
   },
 });
@@ -3649,10 +4088,24 @@ if (window.Proprioception) {
 const SPEECH_GESTURE_COOLDOWN = 3.5;   // 两句手势至少隔这么久，避免"手舞足蹈"
 let _lastSpeechGesture = 0;
 
+// 全局头部手势闸门：说话手势 / 对话动作 / 意图层共用，避免不同来源连续点头歪头。
+// weight 越大越优先：高权重可覆盖低权重，低权重在高权重冷却期内让位。
+const _headGesture = { at: 0, weight: 0, name: '' };
+window.headGestureGate = (name, gapMs = 5000, weight = 1) => {
+  if (!/^(nod|shake|tilt_head)$/.test(name)) return true;
+  const now = performance.now();
+  if (now - _headGesture.at < gapMs && weight <= _headGesture.weight) return false;
+  _headGesture.at = now;
+  _headGesture.weight = weight;
+  _headGesture.name = name;
+  return true;
+};
+
 function _speechGestureFor(text) {
   const s = String(text || '');
   if (!s) return null;
   if (/[?？]/.test(s)) return 'tilt_head';        // 疑问 → 歪头
+  if (/^(不行|不要|不是|没有|别|才不)/.test(s)) return 'shake';   // 句首否定 → 轻轻摇头
   if (/[!！]|哈哈|太好了|真的呀/.test(s)) return 'nod'; // 强调 → 点头
   if (s.length > 18 && /[，,]/.test(s)) return 'nod';   // 长句换气处
   return null;
@@ -3665,6 +4118,8 @@ window.onSpeechSentence = (text) => {
   if (now - _lastSpeechGesture < SPEECH_GESTURE_COOLDOWN) return false;
   // 已有主动动作在播时不打断（说话手势属 speech 层，低于 action）
   if (BodyController.owner('arms') !== 'base') return false;
+  // 与对话动作/意图层共用头部手势闸门，优先级高于意图层
+  if (window.headGestureGate && !window.headGestureGate(name, 4500, 2)) return false;
   _lastSpeechGesture = now;
   BodyController.request(name, { layer: 'speech', priority: 3, source: 'speech' });
   return true;
@@ -4201,19 +4656,27 @@ const IdleActions = (() => {
     },
     subtleSway: (el, p) => {
       const hb = bones.hips, sp = bones.spine;
-      if (hb) { hb.position.x += Math.sin(el * 2.5) * p * 0.01; hb.rotation.y += Math.sin(el * 2) * p * 0.015; }
+      // 只用旋转表达重心摇摆：位置偏移在非 VRM 模型上不会被 humanoid 重置，会逐帧累积
+      if (hb) { hb.rotation.z += Math.sin(el * 2.5) * p * 0.018; hb.rotation.y += Math.sin(el * 2) * p * 0.015; }
       if (sp) sp.rotation.z += Math.cos(el * 3) * p * 0.02;
     }
   };
 
   const names = Object.keys(poses);
+  const HEAD_POSES = new Set(['lookSide', 'tiltHead']);   // 会写头/颈的待机动作
 
   function update(t) {
     if (vI > 0.12 || AnimationPresets._currentName || !model || placeholder) {
       currentIdle = null; nextIdle = t + 3; return;
     }
+    // 头部被摄像头镜像或动作占用时：停掉头部小动作，只保留躯干类待机
+    const headFree = !window.BodyController || window.BodyController.owner('head') === 'reflex';
+    if (!headFree && currentIdle && HEAD_POSES.has(currentIdle)) {
+      currentIdle = null; nextIdle = t + 2;
+    }
     if (!currentIdle && t >= nextIdle) {
-      currentIdle = names[Math.floor(Math.random() * names.length)];
+      const pool = headFree ? names : names.filter(n => !HEAD_POSES.has(n));
+      currentIdle = pool[Math.floor(Math.random() * pool.length)];
       idleStart = t; idleDur = 1.5 + Math.random() * 2;
     }
     if (currentIdle) {
@@ -4229,6 +4692,95 @@ const IdleActions = (() => {
 
   return { update };
 })();
+
+// ========== 5.5 持续生命层 (IdleLife) ==========
+// 待机与说话时都保持连续的小幅动作，避免"站桩"；只叠加到当前空闲的部件。
+const IdleLife = (() => {
+  let prevT = 0;
+  let talkBlend = 0;
+  let listenBlend = 0;
+  let listenTarget = 0;
+  let talkPhase = 0;
+
+  // 三个不可公度频率叠加，避免明显的循环节拍感
+  const drift = (t, a, b, c) =>
+    Math.sin(t * a) * 0.62 + Math.sin(t * b + 1.7) * 0.28 + Math.sin(t * c + 4.1) * 0.10;
+
+  function apply(t) {
+    if (!model || placeholder) return;
+    const dt = Math.min(Math.max(t - prevT, 0.001), 0.05);
+    prevT = t;
+
+    const action = AnimationPresets._currentName;
+    const armsFree = !action && (!window.BodyController || BodyController.owner('arms') === 'base');
+    const headFree = !action && (!window.BodyController || BodyController.owner('head') === 'reflex');
+    const speaking = vI > 0.06;
+
+    talkBlend += ((speaking ? 1 : 0) - talkBlend) * Math.min(1, dt * 4);
+    listenBlend += (listenTarget - listenBlend) * Math.min(1, dt * 3);
+
+    // 呼吸：胸/肩缓慢起伏，说话与聆听时略强
+    const breathAmp = 0.006 + 0.004 * talkBlend + 0.003 * listenBlend;
+    const breath = Math.sin(t * (1.25 + vI * 0.4)) * breathAmp;
+    if (bones.chest) bones.chest.rotation.x += breath;
+    if (bones.spine) bones.spine.rotation.x += breath * 0.55;
+    if (bones.leftShoulder) bones.leftShoulder.rotation.z -= breath * 0.4;
+    if (bones.rightShoulder) bones.rightShoulder.rotation.z += breath * 0.4;
+
+    // 重心：极慢的左右转移（髋部转动，脊柱反向补偿保持稳定）
+    const shift = drift(t * 0.38, 0.23, 0.14, 0.071) * (0.010 + 0.004 * listenBlend);
+    if (bones.hips) bones.hips.rotation.z += shift;
+    if (bones.spine) bones.spine.rotation.z -= shift * 0.7;
+
+    // 垂手时的自然惯性摆动
+    if (armsFree) {
+      const sway = drift(t * 0.55, 0.37, 0.21, 0.089) * 0.016;
+      if (bones.leftArm) bones.leftArm.rotation.z += sway;
+      if (bones.rightArm) bones.rightArm.rotation.z -= sway;
+      if (bones.leftForeArm) bones.leftForeArm.rotation.x += Math.sin(t * 0.83 + 0.6) * 0.010;
+      if (bones.rightForeArm) bones.rightForeArm.rotation.x += Math.sin(t * 0.77 + 2.1) * 0.010;
+      if (bones.leftHand) bones.leftHand.rotation.z += Math.sin(t * 0.61 + 1.2) * 0.008;
+      if (bones.rightHand) bones.rightHand.rotation.z += Math.sin(t * 0.57 + 3.0) * 0.008;
+    }
+
+    // 头部微动：不抢占注视、预设动作与摄像头
+    if (headFree && bones.head) {
+      bones.head.rotation.z += drift(t * 0.5, 0.31, 0.13, 0.057) * 0.011;
+      bones.head.rotation.x += drift(t * 0.42, 0.27, 0.19, 0.083) * 0.007;
+    }
+
+    // 聆听：微微前倾 + 歪头，表示"在听"
+    if (listenBlend > 0.01) {
+      if (bones.chest) bones.chest.rotation.x += 0.012 * listenBlend;
+      if (headFree && bones.head) {
+        bones.head.rotation.z += 0.028 * listenBlend;
+        bones.head.rotation.x += 0.010 * listenBlend;
+      }
+      if (bones.neck) bones.neck.rotation.z += 0.010 * listenBlend;
+    }
+
+    // 说话节拍：头部轻点、躯干起伏、右手小幅打拍（仅在部件空闲时）
+    if (talkBlend > 0.01) {
+      talkPhase += dt * (2.4 + vI * 3.2);
+      const beat = Math.sin(talkPhase);
+      const gate = talkBlend * (0.45 + 0.55 * Math.min(1, vI * 1.6));
+      if (headFree && bones.head) bones.head.rotation.x += beat * 0.010 * gate;
+      if (bones.chest) bones.chest.rotation.x += Math.sin(talkPhase * 0.5) * 0.006 * gate;
+      if (armsFree && bones.rightForeArm) {
+        const tap = Math.max(0, beat);
+        bones.rightForeArm.rotation.x += tap * 0.045 * gate;
+        bones.rightForeArm.rotation.y += tap * 0.025 * gate;
+      }
+      if (armsFree && bones.rightArm) bones.rightArm.rotation.x += Math.max(0, beat) * 0.015 * gate;
+    }
+  }
+
+  return {
+    apply,
+    setListening(on) { listenTarget = on ? 1 : 0; },
+  };
+})();
+window.setListeningPose = on => IdleLife.setListening(!!on);
 
 // ═══ 6. 3D 场景状态浮标 ═══
 // Update a CSS status overlay on top of the 3D view

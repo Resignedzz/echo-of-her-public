@@ -136,6 +136,32 @@ assets/actions/
 { "transIn": 0.25, "transOut": 0.3, "ease": "ease", "layerDelay": 1.0 }
 ```
 
+### 3.6 接触目标（`contacts`，可选）
+
+声明手的目标位置（可贴近身体，也可指向外部），由 BodyController 的 IK 层在动作姿态与碰撞修正之后求解。
+坐标使用锚点朝向坐标 `[右, 上, 前]`（单位米），`右` 分量按手侧自动镜像。
+
+```jsonc
+"contacts": [
+  {
+    "side": "right",              // 必填：right | left
+    "anchor": "chest",            // head | chest，默认 head
+    "offset": [0.02, 0.10, 0.24], // 目标点相对锚点，默认 [0, 0, 0]
+    "handAim": [0, 1, 0.35],      // 手掌朝向，省略则不调整
+    "elbow": [0.15, 0.95, 0.02],  // [外, 下, 前] 相对肩，默认 [0.45, 0.55, 0.05]
+    "handPose": "heart",          // 手型预设：heart | point | cheek
+    "weight": 1,                  // 0 ~ 1，默认 1
+    "osc": {                      // 可选：目标点动态振荡
+      "axis": "right", "amp": 0.06, "freq": 5, "base": 0, "start": 0.35
+    }
+  }
+]
+```
+
+- `weight` 会与动作入场过渡相乘，再由 IK 层权重仲裁
+- `handPose`：`heart` 比心 / `point` 伸食指 / `cheek` 虚握贴脸
+- `osc.amp` 单位为米，`freq` 单位为 Hz，`start` 为动作内起始秒数
+
 ---
 
 ## 4. 安全钳制（运行时强制）
@@ -148,6 +174,10 @@ assets/actions/
 | 振荡 `amp` | 最大 0.5 rad，超出钳制 |
 | `duration` | 0.5 ~ 6.0 秒 |
 | `freq` | 0.1 ~ 15 Hz |
+| 接触偏移 `offset` / `elbow` | 单轴最大 ±1.0 m |
+| 手掌朝向 `handAim` | 单轴最大 ±2.0 |
+| 接触振荡 `osc.amp` | 最大 0.2 m |
+| `osc.start` | 0 ~ duration 秒 |
 
 校验失败的动作**不注册**，日志输出原因，不影响已有动作。
 
@@ -167,6 +197,22 @@ assets/actions/
   "keywords": ["比心", "爱心", "love", "比个心"],
   "moods": ["happy", "affectionate"],
   "transition": { "transIn": 0.3, "transOut": 0.4, "ease": "spring", "layerDelay": 0.8 },
+  "contacts": [
+    {
+      "side": "right", "anchor": "chest",
+      "offset": [0.02, 0.10, 0.24],
+      "handAim": [0, 1, 0.35],
+      "elbow": [0.15, 0.95, 0.02],
+      "handPose": "heart"
+    },
+    {
+      "side": "left", "anchor": "chest",
+      "offset": [0.02, 0.10, 0.24],
+      "handAim": [0, 1, 0.35],
+      "elbow": [0.15, 0.95, 0.02],
+      "handPose": "heart"
+    }
+  ],
   "bones": {
     "rightArm": {
       "z": { "raise": 0.55, "at": 0.3, "hold": 1.4, "release": 0.3, "ease": "spring" },

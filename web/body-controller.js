@@ -10,6 +10,7 @@
  *   emotion     2  情绪驱动的小动作
  *   speech      3  说话口型与手势（句子边界触发）
  *   action      4  主动预设动作
+ *   ik          4.5 接触目标求解（作用于动作层写入之后）
  *   interaction 5  用户交互（摄像头/手势/点击）
  *
  * 本阶段只做"登记与查询"，不改变任何动作的插值数学：
@@ -22,6 +23,7 @@
     emotion: 2,
     speech: 3,
     action: 4,
+    ik: 4.5,
     interaction: 5,
   };
 
@@ -33,8 +35,9 @@
     3: 'action',
   };
 
-  let _hooks = null;   // { update(t), request(name, opts), owners: { part: () => layerName }, current: () => actionName }
+  let _hooks = null;   // { update(t), physics(t), solveIK(t, weight), request(name, opts), owners: {...}, current: () => actionName }
   let _frames = 0;
+  let _lastIK = null;  // 最近一帧 IK 层的求解结果，供调试查询
 
   // 抢占/恢复记录（P3.5）：_active 表示当前真正在播的动作来源
   let _active = null;
@@ -49,6 +52,7 @@
     _lastRequest = null;
     _lastPreempt = null;
     _lastRelease = null;
+    _lastIK = null;
   }
 
   function layerWeight(name) {
@@ -108,7 +112,10 @@
     return result;
   }
 
-  /** 每帧唯一入口：内部仍按 姿态 → 动作 → 待机 的原顺序推进 */
+  /**
+   * 每帧唯一入口：姿态 → 动作 → 待机 → 限位采样 → 碰撞修正 → IK 求解。
+   * IK 作为独立层放在最后，确保接触目标不会被姿态/限位/碰撞结果覆盖。
+   */
   function update(t) {
     if (!_hooks || typeof _hooks.update !== 'function') return;
     _frames += 1;
@@ -118,6 +125,20 @@
       _active = null;
     }
     _hooks.update(t);
+
+    // 物理后处理：自碰撞等持久化修正
+    if (typeof _hooks.physics === 'function') _hooks.physics(t);
+
+    // IK 层：仅当它的权重不低于当前手臂占有层时才生效
+    if (typeof _hooks.solveIK === 'function') {
+      const armsOwner = owner('arms');
+      const weight = layerWeight('ik') >= layerWeight(armsOwner) ? 1 : 0;
+      const info = weight > 0 ? _hooks.solveIK(t, weight) : null;
+      _lastIK = Object.assign(
+        { at: Date.now(), weight, blockedBy: weight > 0 ? null : armsOwner, applied: 0 },
+        info || {},
+      );
+    }
   }
 
   /** 查询某个部件当前由哪一层负责；未登记时回退到 base */
@@ -127,6 +148,16 @@
       return _hooks.owners[part]() || 'base';
     } catch (e) {
       return 'base';
+    }
+  }
+
+  /** 当前正在播放的动作名；没有则为 null */
+  function current() {
+    if (!_hooks || typeof _hooks.current !== 'function') return null;
+    try {
+      return _hooks.current() || null;
+    } catch (e) {
+      return null;
     }
   }
 
@@ -142,6 +173,7 @@
       owners: {
         head: owner('head'),
         arms: owner('arms'),
+        hands: owner('hands'),
         mouth: owner('mouth'),
       },
       // P3.5：交互收口后的抢占/释放记录
@@ -149,6 +181,8 @@
       lastRequest: _lastRequest ? Object.assign({}, _lastRequest) : null,
       lastPreempt: _lastPreempt ? JSON.parse(JSON.stringify(_lastPreempt)) : null,
       lastRelease: _lastRelease ? JSON.parse(JSON.stringify(_lastRelease)) : null,
+      // IK 层最近一帧的求解摘要（动作名 / 接触数 / 权重）
+      ik: _lastIK ? Object.assign({}, _lastIK) : null,
     };
   }
 
@@ -158,6 +192,7 @@
     request,
     update,
     owner,
+    current,
     holds,
     stats,
     layerWeight,

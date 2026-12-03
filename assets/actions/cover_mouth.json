@@ -9,6 +9,15 @@
   "keywords": ["嘻嘻", "嘿嘿", "偷笑", "捂嘴", "害羞"],
   "moods": ["embarrassed"],
   "transition": { "transIn": 0.3, "transOut": 0.35, "ease": "spring", "layerDelay": 0.8 },
+  "contacts": [
+    {
+      "side": "right",
+      "anchor": "head",
+      "offset": [0, 0.005, 0.12],
+      "handAim": [0, 1, 0.15],
+      "elbow": [0.45, 0.55, 0.05]
+    }
+  ],
   "bones": {
     "rightArm": {
       "x": { "raise": 0.70, "at": 0.35, "hold": 1.0, "release": 0.4, "ease": "ease" },

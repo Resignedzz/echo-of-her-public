@@ -84,6 +84,11 @@ function _dispatchChatAction(text, mood) {
     const now = performance.now();
     // 频控压掉时返回 'blocked'：说明命中过，只是不许再动，不再降级触发别的动作
     if (!_actionRateAllow(name, now)) { console.log('[Action] blocked:', name); return 'blocked'; }
+    // 全局头部手势闸门：对话动作优先级最高，可覆盖说话手势与意图层
+    if (window.headGestureGate && !window.headGestureGate(name, 5000, 3)) {
+      console.log('[Action] head-gate blocked:', name);
+      return 'blocked';
+    }
     _actionRateMark(name, now);
     // P3.5：对话动作不算用户交互，按语义落到 action / emotion 层
     const isKeyword = priority === 3;
@@ -1410,6 +1415,9 @@ function setVS(s,t){
   else if(s==='thinking')dot.classList.add('thinking');
   else dot.classList.add('off');
   stxt.textContent=t;
+  window.__echoVS = s;
+  // 3D 形象：聆听时前倾歪头，说话/思考/静音时回正
+  if (window.setListeningPose) { try { window.setListeningPose(s === 'listening'); } catch (e) {} }
 }
 
 function showSub(l,t){slEl.textContent=l;stxEl.textContent=t;subBar.classList.add('visible')}

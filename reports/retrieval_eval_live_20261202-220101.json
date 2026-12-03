@@ -1,0 +1,480 @@
+{
+  "mode": "live",
+  "depth": "standard",
+  "total": 20,
+  "passed": 20,
+  "pass_rate": 1.0,
+  "avg_coverage": 0.9000999999999999,
+  "avg_source_count": 5.3,
+  "avg_latency": 10.437000000000001,
+  "citation_rate": 1.0,
+  "cases": [
+    {
+      "id": "kb-01",
+      "category": "knowledge",
+      "question": "什么是人工智能？",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "人工智能",
+        "机器学习",
+        "深度学习"
+      ],
+      "missing_points": [],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 1,
+      "latency": 6.54,
+      "answer_chars": 603
+    },
+    {
+      "id": "kb-02",
+      "category": "knowledge",
+      "question": "机器学习分为哪几类？",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "监督学习",
+        "无监督学习",
+        "强化学习"
+      ],
+      "missing_points": [],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 1,
+      "latency": 5.57,
+      "answer_chars": 552
+    },
+    {
+      "id": "kb-03",
+      "category": "knowledge",
+      "question": "深度学习常见的网络结构有哪些",
+      "passed": true,
+      "success": true,
+      "coverage": 0.667,
+      "matched_points": [
+        "卷积神经网络",
+        "循环神经网络"
+      ],
+      "missing_points": [
+        "Transformer"
+      ],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 1,
+      "latency": 6.73,
+      "answer_chars": 684
+    },
+    {
+      "id": "kb-04",
+      "category": "knowledge",
+      "question": "量子计算的原理是什么",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "量子比特",
+        "叠加",
+        "纠缠"
+      ],
+      "missing_points": [],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 2,
+      "latency": 6.71,
+      "answer_chars": 676
+    },
+    {
+      "id": "kb-05",
+      "category": "knowledge",
+      "question": "量子比特和经典比特有什么区别",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "量子比特",
+        "经典比特",
+        "叠加态"
+      ],
+      "missing_points": [],
+      "source_count": 6,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 2,
+      "multi_hop": true,
+      "fulltext_sources": 2,
+      "latency": 11.23,
+      "answer_chars": 852
+    },
+    {
+      "id": "kb-06",
+      "category": "knowledge",
+      "question": "大语言模型是怎么工作的",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "预训练",
+        "Transformer",
+        "自注意力"
+      ],
+      "missing_points": [],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 0,
+      "latency": 7.78,
+      "answer_chars": 866
+    },
+    {
+      "id": "kb-07",
+      "category": "knowledge",
+      "question": "Python 有什么特点",
+      "passed": true,
+      "success": true,
+      "coverage": 0.667,
+      "matched_points": [
+        "解释型",
+        "跨平台"
+      ],
+      "missing_points": [
+        "丰富的库"
+      ],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 1,
+      "latency": 9.76,
+      "answer_chars": 776
+    },
+    {
+      "id": "kb-08",
+      "category": "knowledge",
+      "question": "区块链的核心特性是什么",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "去中心化",
+        "不可篡改",
+        "分布式"
+      ],
+      "missing_points": [],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 2,
+      "latency": 10.51,
+      "answer_chars": 899
+    },
+    {
+      "id": "kb-09",
+      "category": "knowledge",
+      "question": "什么是智能合约",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "自动执行",
+        "合约",
+        "区块链"
+      ],
+      "missing_points": [],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 0,
+      "latency": 8.8,
+      "answer_chars": 629
+    },
+    {
+      "id": "kb-10",
+      "category": "knowledge",
+      "question": "监督学习和无监督学习的区别",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "监督学习",
+        "无监督学习",
+        "标签"
+      ],
+      "missing_points": [],
+      "source_count": 8,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 2,
+      "multi_hop": true,
+      "fulltext_sources": 1,
+      "latency": 13.39,
+      "answer_chars": 569
+    },
+    {
+      "id": "kb-11",
+      "category": "knowledge",
+      "question": "Transformer 的注意力机制是什么",
+      "passed": true,
+      "success": true,
+      "coverage": 0.667,
+      "matched_points": [
+        "自注意力",
+        "权重"
+      ],
+      "missing_points": [
+        "序列"
+      ],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 2,
+      "multi_hop": true,
+      "fulltext_sources": 0,
+      "latency": 19.66,
+      "answer_chars": 792
+    },
+    {
+      "id": "kb-12",
+      "category": "knowledge",
+      "question": "卷积神经网络主要用在哪里",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "图像",
+        "计算机视觉",
+        "卷积"
+      ],
+      "missing_points": [],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 1,
+      "latency": 12.29,
+      "answer_chars": 834
+    },
+    {
+      "id": "kb-13",
+      "category": "knowledge",
+      "question": "强化学习和监督学习有什么不同",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "奖励",
+        "环境",
+        "监督学习"
+      ],
+      "missing_points": [],
+      "source_count": 8,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 2,
+      "multi_hop": true,
+      "fulltext_sources": 0,
+      "latency": 13.17,
+      "answer_chars": 657
+    },
+    {
+      "id": "kb-14",
+      "category": "knowledge",
+      "question": "什么是量子纠缠",
+      "passed": true,
+      "success": true,
+      "coverage": 0.667,
+      "matched_points": [
+        "关联",
+        "测量"
+      ],
+      "missing_points": [
+        "量子比特"
+      ],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 1,
+      "latency": 11.42,
+      "answer_chars": 885
+    },
+    {
+      "id": "kb-15",
+      "category": "knowledge",
+      "question": "Python 适合做数据科学吗",
+      "passed": true,
+      "success": true,
+      "coverage": 0.667,
+      "matched_points": [
+        "NumPy",
+        "Pandas"
+      ],
+      "missing_points": [
+        "数据分析"
+      ],
+      "source_count": 4,
+      "has_citation": true,
+      "official_required": false,
+      "official_found": false,
+      "research_rounds": 2,
+      "multi_hop": true,
+      "fulltext_sources": 0,
+      "latency": 22.14,
+      "answer_chars": 874
+    },
+    {
+      "id": "doc-01",
+      "category": "official",
+      "question": "list.sort 和 sorted 的区别，给出官方来源",
+      "passed": true,
+      "success": true,
+      "coverage": 0.667,
+      "matched_points": [
+        "新列表",
+        "sorted"
+      ],
+      "missing_points": [
+        "原地"
+      ],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": true,
+      "official_found": true,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 3,
+      "latency": 6.14,
+      "answer_chars": 1039
+    },
+    {
+      "id": "doc-02",
+      "category": "official",
+      "question": "Python 列表推导式的官方文档在哪",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "列表推导式",
+        "docs.python.org",
+        "官方"
+      ],
+      "missing_points": [],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": true,
+      "official_found": true,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 2,
+      "latency": 6.49,
+      "answer_chars": 828
+    },
+    {
+      "id": "doc-03",
+      "category": "official",
+      "question": "MDN 上 Cache-Control: no-store 和 no-cache 的区别",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "no-store",
+        "no-cache",
+        "缓存"
+      ],
+      "missing_points": [],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": true,
+      "official_found": true,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 1,
+      "latency": 13.28,
+      "answer_chars": 1199
+    },
+    {
+      "id": "doc-04",
+      "category": "official",
+      "question": "查一下 Python 生成器表达式和列表推导式的内存差异 官方来源",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "生成器",
+        "惰性",
+        "内存",
+        "列表推导式"
+      ],
+      "missing_points": [],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": true,
+      "official_found": true,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 1,
+      "latency": 7.5,
+      "answer_chars": 1030
+    },
+    {
+      "id": "doc-05",
+      "category": "official",
+      "question": "React useEffect 依赖数组官方说明",
+      "passed": true,
+      "success": true,
+      "coverage": 1.0,
+      "matched_points": [
+        "useEffect",
+        "依赖",
+        "数组"
+      ],
+      "missing_points": [],
+      "source_count": 5,
+      "has_citation": true,
+      "official_required": true,
+      "official_found": true,
+      "research_rounds": 1,
+      "multi_hop": false,
+      "fulltext_sources": 2,
+      "latency": 9.63,
+      "answer_chars": 1008
+    }
+  ]
+}

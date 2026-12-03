@@ -8,6 +8,15 @@
   "source": "chat-keyword",
   "keywords": ["敬礼", "salute"],
   "transition": { "transIn": 0.2, "transOut": 0.25, "ease": "snappy", "layerDelay": 0.6 },
+  "contacts": [
+    {
+      "side": "right",
+      "anchor": "head",
+      "offset": [0.065, 0.05, 0.06],
+      "handAim": [-1, 0.15, 0],
+      "elbow": [0.45, 0.55, 0.05]
+    }
+  ],
   "bones": {
     "rightArm": {
       "z": { "raise": 0.70, "at": 0.2, "hold": 1.1, "release": 0.3, "ease": "snappy" },

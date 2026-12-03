@@ -9,6 +9,22 @@
   "keywords": ["抱抱", "拥抱", "抱一个", "想抱", "hug"],
   "moods": ["affectionate"],
   "transition": { "transIn": 0.4, "transOut": 0.5, "ease": "ease", "layerDelay": 1.1 },
+  "contacts": [
+    {
+      "side": "right",
+      "anchor": "chest",
+      "offset": [0.20, 0.10, 0.30],
+      "handAim": [0, 0.2, 1],
+      "elbow": [0.15, 0.95, 0.02]
+    },
+    {
+      "side": "left",
+      "anchor": "chest",
+      "offset": [0.20, 0.10, 0.30],
+      "handAim": [0, 0.2, 1],
+      "elbow": [0.15, 0.95, 0.02]
+    }
+  ],
   "bones": {
     "rightArm": {
       "x": { "raise": 1.00, "at": 0.5, "hold": 0.7, "release": 0.55, "ease": "ease" },

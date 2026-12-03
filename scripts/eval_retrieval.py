@@ -293,7 +293,14 @@ def render_markdown(report: dict) -> str:
         lines.append("无")
     else:
         for r in failed:
-            detail = "；".join(r.get("failures") or [r.get("error", "")])
+            if mode == "live":
+                if r.get("error"):
+                    detail = f"错误：{r['error']}"
+                else:
+                    missing = "、".join(r.get("missing_points") or []) or "无"
+                    detail = f"覆盖 {r.get('coverage', 0) * 100:.0f}%，缺失要点：{missing}"
+            else:
+                detail = "；".join(r.get("failures") or [r.get("error", "")])
             lines.append(f"- `{r['id']}` {r.get('question', '')} — {detail}")
     return "\n".join(lines) + "\n"
 

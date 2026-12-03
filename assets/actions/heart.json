@@ -9,6 +9,24 @@
   "keywords": ["比心", "爱心", "love", "比个心"],
   "moods": ["happy", "affectionate"],
   "transition": { "transIn": 0.3, "transOut": 0.4, "ease": "spring", "layerDelay": 0.8 },
+  "contacts": [
+    {
+      "side": "right",
+      "anchor": "chest",
+      "offset": [0.02, 0.10, 0.24],
+      "handAim": [0, 1, 0.35],
+      "elbow": [0.15, 0.95, 0.02],
+      "handPose": "heart"
+    },
+    {
+      "side": "left",
+      "anchor": "chest",
+      "offset": [0.02, 0.10, 0.24],
+      "handAim": [0, 1, 0.35],
+      "elbow": [0.15, 0.95, 0.02],
+      "handPose": "heart"
+    }
+  ],
   "bones": {
     "rightArm": {
       "z": { "raise": 0.55, "at": 0.3, "hold": 1.4, "release": 0.3, "ease": "spring" },
