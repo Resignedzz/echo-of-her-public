@@ -84,12 +84,17 @@
       "main": "main.js"
     }
   },
+  "overrides": {
+    "image-size": "^2.3.0",
+    "minimatch": "^11.0.10",
+    "tar": "^8.1.2"
+  },
   "devDependencies": {
-    "electron": "^33.4.11",
-    "electron-builder": "^25.1.8"
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
   },
   "dependencies": {
     "pptxgenjs": "^4.0.1",
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   }
 }
