@@ -4,6 +4,8 @@ window.initSettingsPage = function() {
   loadTTSSettings();
   loadWindowSettings();
   initEmotionToggle();
+  initProactiveSettings();
+  initQuietHoursSettings();
   initOpacityRange();
   initAvatarSelector();
   loadAutonomyGrants();
@@ -200,26 +202,57 @@ window.saveSttHotwords = async function() {
 };
 
 // ── LLM Settings ──
+function syncLLMRows() {
+  const backendEl = document.getElementById('llmBackend');
+  if (!backendEl) return;
+  const isOllama = backendEl.value === 'ollama';
+  const apiKeyRow = document.getElementById('apiKeyRow');
+  const ollamaUrlRow = document.getElementById('ollamaUrlRow');
+  const ollamaModelRow = document.getElementById('ollamaModelRow');
+  if (apiKeyRow) apiKeyRow.style.display = isOllama ? 'none' : 'flex';
+  if (ollamaUrlRow) ollamaUrlRow.style.display = isOllama ? 'flex' : 'none';
+  if (ollamaModelRow) ollamaModelRow.style.display = isOllama ? 'flex' : 'none';
+}
+
 async function loadLLMSettings() {
+  const backendEl = document.getElementById('llmBackend');
   try {
     const res = await fetch('/api/llm');
     if (!res.ok) return;
     const data = await res.json();
-    const backend = document.getElementById('llmBackend');
-    if (data.backend && backend) backend.value = data.backend;
+    if (data.backend && backendEl) backendEl.value = data.backend;
     if (data.api_key) document.getElementById('apiKey').value = data.api_key;
     if (data.ollama_url) document.getElementById('ollamaUrl').value = data.ollama_url;
     if (data.model) document.getElementById('ollamaModel').value = data.model;
-  } catch (e) {}
+  } catch (e) {
+    console.warn('load LLM settings fail:', e);
+  }
 
-  // Backend toggle
-  document.getElementById('llmBackend')?.addEventListener('change', function() {
-    const isOllama = this.value === 'ollama';
-    document.getElementById('apiKeyRow').style.display = isOllama ? 'none' : 'flex';
-    document.getElementById('ollamaUrlRow').style.display = isOllama ? 'flex' : 'none';
-    document.getElementById('ollamaModelRow').style.display = isOllama ? 'flex' : 'none';
-  });
+  syncLLMRows();
+  if (backendEl && !backendEl.dataset.bound) {
+    backendEl.dataset.bound = '1';
+    backendEl.addEventListener('change', syncLLMRows);
+  }
 }
+
+window.checkLLMConnection = async function() {
+  const statusEl = document.getElementById('llmStatus');
+  if (!statusEl) return;
+  statusEl.textContent = '检查中...';
+  try {
+    const res = await fetch('/api/llm', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (data.backend === 'deepseek' && !data.api_key) {
+      statusEl.textContent = '✕ 还没配置 API Key';
+      return;
+    }
+    const name = data.backend === 'ollama' ? (data.model || 'Ollama') : 'DeepSeek';
+    statusEl.textContent = '✓ 配置完整：' + name;
+  } catch (e) {
+    statusEl.textContent = '✕ 后端未连接';
+  }
+};
 
 window.saveLLMSettings = async function() {
   const backend = document.getElementById('llmBackend').value;
@@ -239,8 +272,20 @@ window.saveLLMSettings = async function() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     });
-    if (res.ok) statusEl.textContent = '✓ 已保存';
-    else statusEl.textContent = '✕ 保存失败';
+    if (res.ok) {
+      statusEl.textContent = '✓ 已保存';
+      if (window.checkConnection) window.checkConnection();
+      setTimeout(() => {
+        if (statusEl.textContent === '✓ 已保存') statusEl.textContent = '';
+      }, 2000);
+    } else {
+      let detail = '';
+      try {
+        const data = await res.json();
+        detail = data.detail || data.error || '';
+      } catch (e) {}
+      statusEl.textContent = '✕ 保存失败' + (detail ? '：' + detail : '');
+    }
   } catch (e) {
     statusEl.textContent = '✕ 保存出错: ' + e.message;
   }
@@ -279,6 +324,76 @@ function initEmotionToggle() {
       document.getElementById('emotionBadge').textContent = '⏸ 已关闭';
     }
   });
+}
+
+// ── 陪伴节奏（主动消息 / 事件前提醒） ──
+function initProactiveSettings() {
+  const proactiveEl = document.getElementById('proactiveToggle');
+  const eventEl = document.getElementById('eventReminderToggle');
+
+  if (proactiveEl && !proactiveEl.dataset.bound) {
+    proactiveEl.dataset.bound = '1';
+    proactiveEl.checked = localStorage.getItem('eoh_proactive_enabled') !== '0';
+    proactiveEl.addEventListener('change', function() {
+      if (window.setProactiveEnabled) window.setProactiveEnabled(this.checked);
+      else localStorage.setItem('eoh_proactive_enabled', this.checked ? '1' : '0');
+      if (!this.checked && eventEl) {
+        // 关闭主动消息时，事件提醒也一并停掉，避免她仍突然开口
+        eventEl.checked = false;
+        if (window.setEventRemindersEnabled) window.setEventRemindersEnabled(false);
+        else localStorage.setItem('eoh_event_reminders_enabled', '0');
+      }
+    });
+  }
+
+  if (eventEl && !eventEl.dataset.bound) {
+    eventEl.dataset.bound = '1';
+    eventEl.checked = localStorage.getItem('eoh_event_reminders_enabled') !== '0';
+    eventEl.addEventListener('change', function() {
+      if (window.setEventRemindersEnabled) window.setEventRemindersEnabled(this.checked);
+      else localStorage.setItem('eoh_event_reminders_enabled', this.checked ? '1' : '0');
+      // 打开事件提醒时，总开关也要有主动消息能力
+      if (this.checked && proactiveEl && !proactiveEl.checked) {
+        proactiveEl.checked = true;
+        if (window.setProactiveEnabled) window.setProactiveEnabled(true);
+        else localStorage.setItem('eoh_proactive_enabled', '1');
+      }
+    });
+  }
+}
+
+// ── 免打扰时段（仅影响她主动开口，不影响正常回复） ──
+function initQuietHoursSettings() {
+  const toggle = document.getElementById('quietHoursToggle');
+  const start = document.getElementById('quietStart');
+  const end = document.getElementById('quietEnd');
+  const row = document.getElementById('quietHoursRange');
+  if (!toggle || !start || !end) return;
+
+  toggle.checked = localStorage.getItem('eoh_quiet_hours_enabled') !== '0';
+  start.value = localStorage.getItem('eoh_quiet_start') || '23:00';
+  end.value = localStorage.getItem('eoh_quiet_end') || '08:00';
+
+  const sync = () => {
+    start.disabled = !toggle.checked;
+    end.disabled = !toggle.checked;
+    if (row) row.style.opacity = toggle.checked ? '1' : '0.45';
+  };
+  sync();
+
+  if (!toggle.dataset.bound) {
+    toggle.dataset.bound = '1';
+    toggle.addEventListener('change', function() {
+      localStorage.setItem('eoh_quiet_hours_enabled', this.checked ? '1' : '0');
+      sync();
+    });
+    const save = () => {
+      localStorage.setItem('eoh_quiet_start', start.value || '23:00');
+      localStorage.setItem('eoh_quiet_end', end.value || '08:00');
+    };
+    start.addEventListener('change', save);
+    end.addEventListener('change', save);
+  }
 }
 
 // ── Window Settings ──

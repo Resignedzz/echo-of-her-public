@@ -310,6 +310,11 @@ def init_db():
         "ALTER TABLE memory_facts ADD COLUMN status TEXT DEFAULT 'active'",  # active / merged / faded
         "ALTER TABLE memory_facts ADD COLUMN supersedes_id INTEGER",
         "ALTER TABLE memory_facts ADD COLUMN last_decay_at REAL",  # P4：上次遗忘曲线衰减时间（幂等）
+        # 情景记忆 V1：来源原话、置顶、事实/事件类型
+        "ALTER TABLE memory_facts ADD COLUMN source_excerpt TEXT",
+        "ALTER TABLE memory_facts ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE memory_facts ADD COLUMN event_type TEXT DEFAULT 'fact'",
+        "ALTER TABLE memory_facts ADD COLUMN event_at TEXT",
         # M4 口径升级：旧行默认 v1，新写入显式传 v2
         "ALTER TABLE need_predictions ADD COLUMN label_version INTEGER NOT NULL DEFAULT 1",
     ):
@@ -545,7 +550,8 @@ def _similarity(a, b):
     return len(intersection) / len(union) if union else 0.0
 
 
-def facts_save(session_id, fact, category="general", importance=0.5, source_msg_id=None):
+def facts_save(session_id, fact, category="general", importance=0.5, source_msg_id=None,
+               source_excerpt=None, event_type=None, event_at=None):
     conn = get_db()
     try:
         # 确保 session 存在（外键约束，approve 落地时 sid 可能无会话）
@@ -554,7 +560,7 @@ def facts_save(session_id, fact, category="general", importance=0.5, source_msg_
             (session_id, time.time(), time.time()),
         )
         existing = conn.execute(
-            "SELECT id, fact FROM memory_facts WHERE session_id=?", (session_id,)
+            "SELECT id, fact, source_excerpt FROM memory_facts WHERE session_id=?", (session_id,)
         ).fetchall()
         for row in existing:
             if _similarity(fact, row["fact"]) > 0.7:
@@ -565,30 +571,43 @@ def facts_save(session_id, fact, category="general", importance=0.5, source_msg_
                 new_importance = min(1.0, existing_importance + 0.1)
                 conn.execute(
                     "UPDATE memory_facts SET fact=?, importance=?, "
-                    "ref_count=ref_count+1, last_referenced=? WHERE id=?",
-                    (new_text, new_importance, time.time(), row["id"]),
+                    "ref_count=ref_count+1, last_referenced=?, "
+                    "source_excerpt=COALESCE(source_excerpt, ?), "
+                    "event_type=COALESCE(?, event_type), "
+                    "event_at=COALESCE(?, event_at) WHERE id=?",
+                    (new_text, new_importance, time.time(), source_excerpt,
+                     event_type, event_at, row["id"]),
                 )
                 # 文本变了，旧向量必须失效，下次召回时重建
                 conn.execute("DELETE FROM fact_vectors WHERE fact_id=?", (row["id"],))
                 conn.commit()
                 return
         conn.execute(
-            "INSERT INTO memory_facts (session_id, fact, category, importance, ref_count, last_referenced, source_msg_id, ts) "
-            "VALUES (?,?,?,?,1,?,?,?)",
-            (session_id, fact, category, importance, time.time(), source_msg_id, time.time()),
+            "INSERT INTO memory_facts (session_id, fact, category, importance, ref_count, "
+            "last_referenced, source_msg_id, source_excerpt, event_type, event_at, ts) "
+            "VALUES (?,?,?,?,1,?,?,?,?,?,?)",
+            (session_id, fact, category, importance, time.time(), source_msg_id,
+             source_excerpt, event_type or "fact", event_at, time.time()),
         )
         conn.commit()
     finally:
         conn.close()
 
 
-def facts_save_batch(session_id, facts_data):
+def facts_save_batch(session_id, facts_data, source_excerpt=None):
     for item in facts_data:
+        category = item.get("category", "general")
+        event_type = item.get("event_type")
+        if not event_type:
+            event_type = "event" if category in ("experience", "relationship", "plan") else "fact"
         facts_save(
             session_id,
             item.get("fact", ""),
-            item.get("category", "general"),
+            category,
             item.get("importance", 0.5),
+            source_excerpt=item.get("source_excerpt") or source_excerpt,
+            event_type=event_type,
+            event_at=item.get("event_at"),
         )
 
 
@@ -607,6 +626,81 @@ def facts_load(session_id, limit=50):
     return [dict(r) for r in rows]
 
 
+def facts_timeline(session_id, limit=100):
+    """按时间倒序返回可展示的记忆时间线，置顶优先。"""
+    conn = get_db()
+    rows = conn.execute("""
+        SELECT id, fact, category, importance, ref_count, last_referenced, ts,
+               COALESCE(source_excerpt, '') AS source_excerpt,
+               COALESCE(pinned, 0) AS pinned,
+               COALESCE(event_type, 'fact') AS event_type,
+               COALESCE(event_at, '') AS event_at
+        FROM memory_facts
+        WHERE session_id=? AND COALESCE(status,'active')='active'
+        ORDER BY COALESCE(pinned, 0) DESC, ts DESC
+        LIMIT ?
+    """, (session_id, limit)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def facts_update(session_id, fact_id, fact=None, category=None, importance=None, pinned=None):
+    """编辑一条记忆的内容/分类/重要度/置顶状态。"""
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT id FROM memory_facts WHERE id=? AND session_id=?",
+            (fact_id, session_id),
+        ).fetchone()
+        if not row:
+            return False
+
+        fields, params = [], []
+        if fact is not None:
+            text = fact.strip()
+            if not text:
+                return False
+            fields.append("fact=?")
+            params.append(text)
+            conn.execute("DELETE FROM fact_vectors WHERE fact_id=?", (fact_id,))
+        if category is not None:
+            fields.append("category=?")
+            params.append(category)
+        if importance is not None:
+            fields.append("importance=?")
+            params.append(max(0.0, min(1.0, float(importance))))
+        if pinned is not None:
+            fields.append("pinned=?")
+            params.append(1 if pinned else 0)
+        if not fields:
+            return False
+
+        params.extend([fact_id, session_id])
+        conn.execute(
+            f"UPDATE memory_facts SET {', '.join(fields)} WHERE id=? AND session_id=?",
+            params,
+        )
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def facts_forget(session_id, fact_id):
+    """让一条记忆淡出：保留数据，但不再进入召回和时间线。"""
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            "UPDATE memory_facts SET status='faded', last_decay_at=? "
+            "WHERE id=? AND session_id=? AND COALESCE(status,'active')!='faded'",
+            (time.time(), fact_id, session_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
 def facts_search(session_id, query, limit=5):
     conn = get_db()
     keywords = [w for w in query if len(w) >= 2]
@@ -617,7 +711,7 @@ def facts_search(session_id, query, limit=5):
     rows = conn.execute(f"""
         SELECT id, fact, category, importance, ref_count
         FROM memory_facts
-        WHERE session_id=? AND ({conditions})
+        WHERE session_id=? AND COALESCE(status,'active')='active' AND ({conditions})
         ORDER BY importance * (1.0 + ref_count * 0.1) DESC
         LIMIT ?
     """, params).fetchall()
@@ -836,11 +930,14 @@ def facts_delete(session_id, fact_id):
 def facts_stats(session_id):
     conn = get_db()
     total = conn.execute(
-        "SELECT COUNT(*) as c FROM memory_facts WHERE session_id=?", (session_id,)
+        "SELECT COUNT(*) as c FROM memory_facts "
+        "WHERE session_id=? AND COALESCE(status,'active')='active'", (session_id,)
     ).fetchone()["c"]
     cats = conn.execute("""
         SELECT category, COUNT(*) as cnt, AVG(importance) as avg_imp
-        FROM memory_facts WHERE session_id=? GROUP BY category
+        FROM memory_facts
+        WHERE session_id=? AND COALESCE(status,'active')='active'
+        GROUP BY category
     """, (session_id,)).fetchall()
     conn.close()
     return {"total": total, "categories": [dict(r) for r in cats]}

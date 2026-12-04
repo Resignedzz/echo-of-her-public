@@ -74,10 +74,15 @@ if(recentHistory.length>0){
   msgsEl.scrollTop=msgsEl.scrollHeight;
 }
 
-if(!await initMic()){addMsg('需要麦克风权限才能语音对话哦~','her');setVS('off','无麦克风');return}
-if(!initRec()){addMsg('浏览器不支持语音识别，请用 Chrome','her');setVS('off','不支持');return}
+const micOK = await initMic();
+if(!micOK){
+  setVS('off','文本模式');
+  addMsg('麦克风暂时不可用，先打字聊天吧。文字对话、记忆和人格成长都不受影响。','her');
+}
+initRec();
 
 initProactive();
+initEventReminders();
 
 // 只在**新会话**（没有任何历史消息）时展示并落库问候语；
 // 旧会话跳过，历史消息已在上方渲染完毕，避免重复 + 保持 DB 干净

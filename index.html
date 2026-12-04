@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Echo of Her</title>
-<link rel="stylesheet" href="/web/style.css?v=17">
+<link rel="stylesheet" href="/web/style.css?v=21">
 </head>
 
 <body>
@@ -141,6 +141,11 @@
         </div>
       </header>
 
+      <div id="connBanner" class="conn-banner" hidden>
+        <span id="connText"></span>
+        <button id="connBtn" type="button" onclick="checkConnection()">重试</button>
+      </div>
+
       <!-- Chat Body (全屏 3D + 底部输入框) -->
       <div class="chat-body chat-body-vertical chat-body-fullscreen">
 
@@ -168,7 +173,7 @@
           </div>
           <!-- Chat Input -->
           <div class="chat-input-area">
-            <input type="text" id="mi" placeholder="也可以打字说话..." onkeydown="if(event.key==='Enter'){event.preventDefault();if(typeof sendMsg==='function')sendMsg()}" />
+            <input type="text" id="mi" placeholder="也可以打字说话..." onkeydown="if(event.isComposing||event.keyCode===229)return;if(event.key==='Enter'){event.preventDefault();if(typeof sendMsg==='function')sendMsg()}" />
             <button class="mic-btn" id="mto" onclick="toggleMic()" title="语音">🎤</button>
             <button class="send-btn" onclick="sendMsg()" title="发送">↑</button>
           </div>
@@ -223,6 +228,11 @@
           </div>
           <div class="memory-curve-list" id="memoryCurveList"></div>
         </div>
+        <div class="memory-view-toggle">
+          <button type="button" class="mem-view-btn active" data-view="list">列表</button>
+          <button type="button" class="mem-view-btn" data-view="timeline">时间线</button>
+        </div>
+        <div class="memory-timeline" id="memoryTimeline" hidden></div>
         <div class="memory-list" id="memoryList"></div>
         <div class="memory-section-title">用户画像</div>
         <div class="profile-list" id="profileList"></div>
@@ -450,6 +460,7 @@
               <input type="text" id="ollamaModel" placeholder="qwen2.5:7b" />
             </div>
             <button class="action-btn" onclick="saveLLMSettings()">保存</button>
+            <button class="action-btn" onclick="checkLLMConnection()">检查配置</button>
             <div id="llmStatus"></div>
           </div>
 
@@ -490,6 +501,43 @@
                 <option value="120000">2 分钟</option>
                 <option value="300000">5 分钟</option>
               </select>
+            </div>
+          </div>
+
+          <!-- 陪伴节奏 -->
+          <div class="settings-card">
+            <h3>💬 陪伴节奏</h3>
+            <div class="setting-row">
+              <label>允许她主动发消息</label>
+              <label class="toggle">
+                <input type="checkbox" id="proactiveToggle" />
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="setting-row">
+              <label>事件前提醒</label>
+              <label class="toggle">
+                <input type="checkbox" id="eventReminderToggle" />
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="setting-row">
+              <label>免打扰时段</label>
+              <label class="toggle">
+                <input type="checkbox" id="quietHoursToggle" />
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="setting-row" id="quietHoursRange" style="justify-content:flex-start;gap:8px;">
+              <span class="quiet-sep">从</span>
+              <input type="time" id="quietStart" value="23:00" />
+              <span class="quiet-sep">到</span>
+              <input type="time" id="quietEnd" value="08:00" />
+              <span class="quiet-sep">之间不打扰我</span>
+            </div>
+            <div style="font-size:0.68rem;color:var(--text-secondary);line-height:1.5;margin-top:4px;">
+              关闭后她不会再主动开启话题；事件前提醒会在重要日子前一天或当天提你一次。<br>
+              免打扰时段内她不会主动发消息，事件提醒会等时段结束后再补上。
             </div>
           </div>
 
@@ -642,12 +690,13 @@
 <script defer src="/web/camera-manager.js?v=2"></script>
 <script defer src="/web/face-mesh-blendshapes.js?v=11"></script>
 <script defer src="/web/mimic.js?v=33"></script>
-<script defer src="/web/setup.js?v=4"></script>
+<script defer src="/web/setup.js?v=6"></script>
 <script defer src="/web/skill-system.js?v=2"></script>
-<script defer src="/web/chat.js?v=45"></script>
-<script defer src="/web/memory.js?v=6"></script>
+<script defer src="/web/emotion-state.js?v=2"></script>
+<script defer src="/web/chat.js?v=52"></script>
+<script defer src="/web/memory.js?v=9"></script>
 <script defer src="/web/persona.js?v=2"></script>
-<script defer src="/web/settings.js?v=13"></script>
+<script defer src="/web/settings.js?v=17"></script>
 <script defer src="/web/pet-page.js?v=8"></script>
 <script>
 // ── Window controls (via preload bridge) ──

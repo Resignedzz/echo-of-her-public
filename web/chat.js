@@ -490,6 +490,41 @@ document.querySelectorAll('.nav-item[data-page]').forEach(btn=>{
   btn.addEventListener('click',()=>window.navigate(btn.dataset.page));
 });
 
+// ── Backend connection banner ──
+let _connBusy=false;
+window.checkConnection=async function(){
+  if(_connBusy)return;
+  const banner=document.getElementById('connBanner');
+  if(!banner)return;
+  _connBusy=true;
+  const text=document.getElementById('connText');
+  const btn=document.getElementById('connBtn');
+  try{
+    const res=await fetch('/api/llm',{cache:'no-store'});
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    const data=await res.json();
+    if(data.backend==='deepseek'&&!data.api_key){
+      banner.hidden=false;
+      banner.dataset.kind='warn';
+      text.textContent='还没有配置 DeepSeek API Key，配置后才能正常聊天。';
+      btn.textContent='去设置';
+      btn.onclick=()=>window.navigate('settings');
+    }else{
+      banner.hidden=true;
+    }
+  }catch(e){
+    banner.hidden=false;
+    banner.dataset.kind='error';
+    text.textContent='后端未连接，正在重试…';
+    btn.textContent='重试';
+    btn.onclick=()=>window.checkConnection();
+  }finally{
+    _connBusy=false;
+  }
+};
+setTimeout(()=>window.checkConnection(),1200);
+setInterval(()=>window.checkConnection(),20000);
+
 // ── 3D Panel Toggle ──
 // 关闭 3D 后切换成纯文字聊天布局：聊天记录占满主区域，输入框留在底部
 const _scenePanel = document.getElementById('scene3d-panel');
@@ -545,7 +580,7 @@ async function callLLM(msg,onChunk){
   try{
     const r=await fetch('/api/chat',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({sid:sessionId,message:msg,system_prompt:sysPrompt()}),
+      body:JSON.stringify({sid:sessionId,message:msg,system_prompt:sysPrompt(),emotion:_emotionPayload()}),
       signal:llmAbort.signal
     });
     if(!r.ok)throw new Error(r.status);
@@ -828,7 +863,15 @@ function showWelcome(){
 function showTyp(){const e=document.createElement('div');e.className='typing-indicator';e.id='typ';e.innerHTML='<span></span><span></span><span></span>';msgsEl.appendChild(e);msgsEl.scrollTop=msgsEl.scrollHeight}
 function hideTyp(){const e=document.getElementById('typ');if(e)e.remove()}
 
+// 文本情绪：交给 EmotionState（含否定 / 归属 / 程度词处理）；旧关键词逻辑仅作兜底
 function detMood(t){
+  if(window.EmotionState&&typeof window.EmotionState.analyzeText==='function'){
+    try{return window.EmotionState.analyzeText(t).label;}catch(e){}
+  }
+  return _detMoodLegacy(t);
+}
+
+function _detMoodLegacy(t){
   const scores={happy:0,sad:0,angry:0,fearful:0,calm:0,thinking:0,embarrassed:0,affectionate:0};
   const kw={
     happy:['开心','哈哈','嘿嘿','好呀','喜欢','棒','太好了','爱你','想你','快乐','幸福','可爱','好看','不错','厉害','真棒','嘻嘻','么么','么么哒','抱抱','晚安','早安','w','耶','冲'],
@@ -862,6 +905,22 @@ function _voiceMood(text){
   return mood;
 }
 
+// ── 人脸情绪接入三路融合：FaceMeshModule 识别到的表情持续写入 EmotionState ──
+(function bindFaceEmotionSource(){
+  const fm=window.FaceMeshModule;
+  if(fm&&typeof fm.onEmotionUpdate==='function'&&window.EmotionState){
+    let lastReport=0;
+    fm.onEmotionUpdate((data)=>{
+      try{
+        window.EmotionState.ingestFace(data);
+        // 摄像头情绪节流上报后端（5s 一次），让 /api/emotion/fused 在非对话时也保持新鲜
+        const t=Date.now();
+        if(t-lastReport>=5000){lastReport=t;_reportEmotionFusion();}
+      }catch(e){}
+    });
+  }
+})();
+
 const EMOTION_HISTORY_SIZE=10;
 let _emotionHistory=[]; // { mood, role, ts }
 
@@ -875,6 +934,9 @@ function trackEmotion(text, role, forceMood){
 }
 
 function getEmotionTrend(){
+  if(window.EmotionState&&typeof window.EmotionState.trend==='function'){
+    try{const t=window.EmotionState.trend();if(t)return t;}catch(e){}
+  }
   if(_emotionHistory.length===0)return{trend:'unknown',dominant:'neutral',score:0,intensity:0,lowCount:0};
   const userMsgs=_emotionHistory.filter(e=>e.role==='self');
   if(userMsgs.length===0)return{trend:'unknown',dominant:'neutral',score:0,intensity:0,lowCount:0};
@@ -896,6 +958,30 @@ function getEmotionTrend(){
     else trend='stable';
   }
   return{trend,dominant,score:avg,intensity:Math.abs(avg),lowCount};
+}
+
+// ── 后端情绪链路：把三路来源上报给 /api/emotion/fuse，供 tone_hint 注入与桌宠轮询 ──
+function _emotionPayload(){
+  try{
+    const d=window.EmotionState?.sourcesDetail?window.EmotionState.sourcesDetail():null;
+    if(!d)return null;
+    const pick=s=>(d[s]&&d[s].confidence>=0.1)?d[s]:null;
+    const txt=pick('text'),voc=pick('voice'),cam=pick('face');
+    return{
+      text_mood:txt?txt.label:'',text_confidence:txt?txt.confidence:0,
+      voice_mood:voc?voc.label:'',voice_confidence:voc?voc.confidence:0,
+      camera_mood:cam?cam.label:'',camera_confidence:cam?cam.confidence:0
+    };
+  }catch(e){return null}
+}
+function _reportEmotionFusion(){
+  try{
+    const p=_emotionPayload();
+    if(!p||(!p.text_mood&&!p.voice_mood&&!p.camera_mood))return;
+    fetch('/api/emotion/fuse',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)
+    }).catch(()=>{});
+  }catch(e){}
 }
 
 function classifyInput(t){
@@ -936,8 +1022,15 @@ async function doTurn(text, voiceMood){
   document.querySelector('.welcome-msg')?.remove();
   addMsg(text,'self');hideSub();msgIn.value='';
   let userMood=detMood(text);
-  // 文本没给出明确情绪时，让语音的音量/语速补位（文本优先，避免误判覆盖语义）
-  if(voiceMood&&(userMood==='neutral'||userMood==='calm'||userMood==='thinking'))userMood=voiceMood;
+  if(window.EmotionState){
+    // 三路融合：文本（本轮）+ 语音（本轮音量/语速）+ 人脸（摄像头持续输入）
+    window.EmotionState.ingestText(text);
+    if(voiceMood)window.EmotionState.ingestVoice(voiceMood);
+    userMood=window.EmotionState.snapshot().label;
+  }else if(voiceMood&&(userMood==='neutral'||userMood==='calm'||userMood==='thinking')){
+    // 兜底：文本没给出明确情绪时，让语音的音量/语速补位（文本优先，避免误判覆盖语义）
+    userMood=voiceMood;
+  }
   trackEmotion(text,'self',userMood);
   notifyPet(text, userMood, false);
 lastInputType=classifyInput(text);lastMsgTime=Date.now();
@@ -1661,6 +1754,26 @@ else{
 let proactiveTimer=null;
 let lastProactiveTime=0;
 const PROACTIVE_COOLDOWN=15*60*1000; // 15 minutes
+let proactiveEnabled = localStorage.getItem('eoh_proactive_enabled') !== '0';
+let eventRemindersEnabled = localStorage.getItem('eoh_event_reminders_enabled') !== '0';
+let eventReminderTimer = null;
+
+// ── 免打扰时段（支持跨天，例如 23:00 → 08:00） ──
+function _quietMinutes(v, fallback){
+  const m=/^(\d{1,2}):(\d{2})$/.exec(String(v||'').trim());
+  if(!m)return fallback;
+  return Math.min(23,parseInt(m[1],10))*60+Math.min(59,parseInt(m[2],10));
+}
+
+function inQuietHours(){
+  if(localStorage.getItem('eoh_quiet_hours_enabled')==='0')return false;
+  const start=_quietMinutes(localStorage.getItem('eoh_quiet_start'),23*60);
+  const end=_quietMinutes(localStorage.getItem('eoh_quiet_end'),8*60);
+  if(start===end)return false;
+  const now=new Date();
+  const cur=now.getHours()*60+now.getMinutes();
+  return start<end ? (cur>=start&&cur<end) : (cur>=start||cur<end);
+}
 
 const PROACTIVE={
   morning:['早呀~今天也要元气满满哦','醒了吗？昨晚睡得好不好呀','早安~昨晚做梦了吗'],
@@ -1714,7 +1827,7 @@ async function generateProactiveMsg(trigger, trend){
   try{
     const r=await fetch('/api/chat',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({sid:sessionId,message:userMsg,system_prompt:sysPrompt()})
+      body:JSON.stringify({sid:sessionId,message:userMsg,system_prompt:sysPrompt(),internal:true})
     });
     if(!r.ok)throw new Error(r.status);
     const reader=r.body.getReader();const decoder=new TextDecoder();let full='',buf='';
@@ -1735,6 +1848,7 @@ async function generateProactiveMsg(trigger, trend){
 }
 
 function checkProactiveTriggers(){
+  if(inQuietHours())return null;
   const now=Date.now();
   const sinceLastMsg=now-lastMsgTime;
   const sinceLastProactive=now-lastProactiveTime;
@@ -1782,10 +1896,13 @@ function checkLateNightDismissal(){
 }
 
 function initProactive(){
+  if(!proactiveEnabled)return;
   if(proactiveTimer)return;
   function schedule(){
     // Check every 60 seconds
     proactiveTimer=setTimeout(async()=>{
+      // 免打扰时段内不主动开口（含深夜道别），等时段结束后再恢复
+      if(inQuietHours()){schedule();return;}
       // Late-night dismissal check
       if(checkLateNightDismissal()){
         lastProactiveTime=Date.now();
@@ -1815,6 +1932,137 @@ function initProactive(){
   }
   schedule();
 }
+
+function _eventReminderKey(item){
+  return `${item.id}:${item.event_at||''}`;
+}
+
+function _getRemindedEvents(){
+  try{
+    const arr=JSON.parse(localStorage.getItem('eoh_event_reminded')||'[]');
+    return new Set(Array.isArray(arr)?arr:[]);
+  }catch(e){
+    return new Set();
+  }
+}
+
+function _saveRemindedEvents(set){
+  try{
+    localStorage.setItem('eoh_event_reminded', JSON.stringify(Array.from(set).slice(-200)));
+  }catch(e){}
+}
+
+async function generateEventReminder(item, diffDays){
+  const when=diffDays===0?'今天':'明天';
+  const fallback=`${when}你还有「${item.fact}」，别忘了哦。`;
+  const userMsg=`你现在要主动提醒对方：${when}有件事——${item.fact}。自然一点，一两句就好，不要像提醒机器人，不要用引号。`;
+  try{
+    const r=await fetch('/api/chat',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({sid:sessionId,message:userMsg,system_prompt:sysPrompt(),internal:true})
+    });
+    if(!r.ok)throw new Error(r.status);
+    const reader=r.body.getReader();const decoder=new TextDecoder();let full='',buf='';
+    while(true){
+      const{done,value}=await reader.read();if(done)break;
+      buf+=decoder.decode(value,{stream:true});const lines=buf.split('\n');buf=lines.pop();
+      for(const line of lines){
+        if(!line.startsWith('data: '))continue;const payload=line.slice(6).trim();
+        if(payload==='[DONE]')continue;
+        try{const d=JSON.parse(payload);if(d.content)full+=d.content}catch(e){}
+      }
+    }
+    return full.trim()||fallback;
+  }catch(e){
+    console.warn('Event reminder LLM fail, fallback:',e);
+    return fallback;
+  }
+}
+
+async function checkEventReminders(force=false){
+  if(!eventRemindersEnabled)return;
+  // 免打扰时段内先不发，下一次定时检查会等时段结束后补上
+  if(inQuietHours())return;
+  if(isProc||isSheSpk)return;
+  if(isLis&&detectedSpeech)return; // 用户正在说话，不打断
+  if(!force&&Date.now()-lastMsgTime<5*60*1000)return;
+  if(!force&&Date.now()-lastProactiveTime<PROACTIVE_COOLDOWN)return;
+
+  let items;
+  try{
+    const r=await fetch(`/api/timeline?sid=${encodeURIComponent(sessionId)}&limit=100`,{cache:'no-store'});
+    if(!r.ok)return;
+    const data=await r.json();
+    items=data.items||[];
+  }catch(e){
+    return;
+  }
+
+  const today=new Date();today.setHours(0,0,0,0);
+  const reminded=_getRemindedEvents();
+  const candidates=items.filter(item=>{
+    if(!item.event_at)return false;
+    const d=new Date(item.event_at+'T00:00:00');
+    if(Number.isNaN(d.getTime()))return false;
+    const diff=Math.round((d-today)/86400000);
+    return (diff===0||diff===1)&&!reminded.has(_eventReminderKey(item));
+  });
+  if(!candidates.length)return;
+
+  candidates.sort((a,b)=>String(a.event_at).localeCompare(String(b.event_at)));
+  const item=candidates[0];
+  const d=new Date(item.event_at+'T00:00:00');
+  const diffDays=Math.round((d-today)/86400000);
+  const key=_eventReminderKey(item);
+  const msg=await generateEventReminder(item,diffDays);
+
+  // 生成期间状态可能变化：真正开口前再确认一次
+  if(isProc||isSheSpk)return;
+  if(isLis){
+    if(detectedSpeech)return; // 用户已经开始说话
+    stopLis(); // 只是空闲聆听，先停掉采集，避免把她自己的声音录进去
+  }
+
+  reminded.add(key);
+  _saveRemindedEvents(reminded);
+  lastProactiveTime=Date.now();
+  lastMsgTime=Date.now();
+  addMsg(msg,'her');
+  const mood=detMood(msg);
+  notifyPet(msg,mood,true);
+  trackEmotion(msg,'her');
+  speak(msg,()=>{isProc=false;if(!micOff)setTimeout(()=>beginLis(),100)},mood);
+}
+
+function initEventReminders(){
+  if(eventReminderTimer)return;
+  const schedule=()=>{
+    eventReminderTimer=setTimeout(async()=>{
+      await checkEventReminders();
+      schedule();
+    },5*60*1000);
+  };
+  setTimeout(async()=>{
+    await checkEventReminders();
+    schedule();
+  },10000);
+}
+
+window.setProactiveEnabled=function(on){
+  proactiveEnabled=!!on;
+  localStorage.setItem('eoh_proactive_enabled', on?'1':'0');
+  if(!on){
+    if(proactiveTimer){clearTimeout(proactiveTimer);proactiveTimer=null;}
+  }else{
+    initProactive();
+  }
+};
+
+window.setEventRemindersEnabled=function(on){
+  eventRemindersEnabled=!!on;
+  localStorage.setItem('eoh_event_reminders_enabled', on?'1':'0');
+  if(on)setTimeout(()=>checkEventReminders(true),1500);
+};
 
 // ═══ Init ═══
 async function init(){

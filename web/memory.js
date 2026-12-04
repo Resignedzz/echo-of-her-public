@@ -2,13 +2,17 @@
 window.loadMemoryPage = async function() {
   await apiLoadMemory();
   renderMemoryStats();
-  renderMemoryList();
+  if (_memView === 'timeline') await loadMemoryTimeline();
+  else renderMemoryList();
   renderProfileList();
   loadMemoryCurve();
 };
 
 let _memFilter = 'all';
 let _memSearch = '';
+let _memView = 'list';
+let _timelineItems = [];
+const MEM_CAT_LABELS = { identity: '身份', preference: '偏好', habit: '习惯', emotional: '情感', work: '工作', social: '社交', other: '其他' };
 
 function renderMemoryStats() {
   const facts = window._memoryFacts || [];
@@ -20,14 +24,15 @@ function renderMemoryStats() {
   facts.forEach(f => { catCounts[f.category || 'other'] = (catCounts[f.category || 'other'] || 0) + 1; });
 
   el.innerHTML = `
-    <div class="stat-card"><div class="stat-num">${facts.length}</div><div class="stat-label">记忆总数</div></div>
-    <div class="stat-card"><div class="stat-num">${profile.length}</div><div class="stat-label">画像标签</div></div>
-    <div class="stat-card"><div class="stat-num">${Object.keys(catCounts).length}</div><div class="stat-label">分类数</div></div>
-    <div class="stat-card"><div class="stat-num">${facts.filter(f => f.importance >= 0.7).length}</div><div class="stat-label">重要记忆</div></div>
+    <div class="stat-card"><div class="stat-num">${facts.length}</div><div class="stat-label">事实条数</div></div>
+    <div class="stat-card"><div class="stat-num">${profile.length}</div><div class="stat-label">画像字段</div></div>
+    <div class="stat-card"><div class="stat-num">${Object.keys(catCounts).length}</div><div class="stat-label">记忆分类</div></div>
+    <div class="stat-card"><div class="stat-num">${facts.filter(f => f.importance >= 0.7).length}</div><div class="stat-label">高重要度</div></div>
   `;
 }
 
 function renderMemoryList() {
+  if (_memView === 'timeline') { renderMemoryTimeline(); return; }
   const facts = window._memoryFacts || [];
   const el = document.getElementById('memoryList');
   if (!el) return;
@@ -36,16 +41,17 @@ function renderMemoryList() {
   if (_memFilter !== 'all') filtered = filtered.filter(f => (f.category || 'other') === _memFilter);
   if (_memSearch) filtered = filtered.filter(f => f.fact.includes(_memSearch));
 
-  const catLabels = { identity: '身份', preference: '偏好', habit: '习惯', emotional: '情感', work: '工作', social: '社交', other: '其他' };
-
   if (filtered.length === 0) {
-    el.innerHTML = '<div style="text-align:center;color:var(--text3);padding:40px;font-size:0.84rem">暂无记忆</div>';
+    const hint = facts.length === 0
+      ? '还没有记忆。多聊几次，她会把重要的事记在这里。'
+      : '没有匹配的记忆，试试换个关键词或分类。';
+    el.innerHTML = `<div style="text-align:center;color:var(--text3);padding:40px;font-size:0.84rem;line-height:1.7">${hint}</div>`;
     return;
   }
 
   el.innerHTML = filtered.map((f, i) => `
     <div class="memory-item" data-id="${f.id}">
-      <span class="mem-cat">${escapeHtml(catLabels[f.category] || f.category || '其他')}</span>
+      <span class="mem-cat">${escapeHtml(MEM_CAT_LABELS[f.category] || f.category || '其他')}</span>
       <span class="mem-text">${escapeHtml(f.fact)}</span>
       <span class="mem-importance">${(f.importance || 0.5).toFixed(1)}</span>
       <button class="mem-delete" onclick="deleteMemory(${i})" title="删除">✕</button>
@@ -103,7 +109,7 @@ function renderProfileList() {
   if (!el) return;
 
   if (profile.length === 0) {
-    el.innerHTML = '<div style="color:var(--text3);font-size:0.8rem;padding:12px">暂无画像数据</div>';
+    el.innerHTML = '<div style="color:var(--text3);font-size:0.8rem;padding:12px;line-height:1.7">还没有画像。多聊几次后，这里会逐渐出现你的偏好和相处方式。</div>';
     return;
   }
 
@@ -126,26 +132,281 @@ window.deleteMemory = async function(index) {
 
   const fact = filtered[index];
   if (!fact) return;
+  if (!confirm('确定删除这条记忆吗？\n\n' + fact.fact)) return;
 
   try {
-    await fetch('/api/facts', {
+    const res = await fetch('/api/facts', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sid: sessionId, fact: fact.fact })
     });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
     window._memoryFacts = window._memoryFacts.filter(f => f !== fact);
     renderMemoryStats();
     renderMemoryList();
     loadMemoryCurve();
   } catch (e) {
     console.warn('delete memory fail:', e);
+    alert('删除失败，请稍后重试。');
   }
 };
+
+// ── 时间线视图 ──
+function _timelineFiltered() {
+  let items = (_timelineItems || []).slice();
+  if (_memFilter !== 'all') items = items.filter(i => (i.category || 'other') === _memFilter);
+  if (_memSearch) items = items.filter(i => String(i.fact || '').includes(_memSearch));
+  // 置顶优先，其余按时间倒序；与后端排序保持一致
+  items.sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (Number(b.ts) - Number(a.ts)));
+  return items;
+}
+
+function _timelineDay(ts) {
+  const d = new Date(Number(ts) * 1000);
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+function _timelineTime(ts) {
+  const d = new Date(Number(ts) * 1000);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function _timelineType(item) {
+  if (item.event_type === 'event') return '事件';
+  return MEM_CAT_LABELS[item.category] || '记忆';
+}
+
+function _eventDateLabel(value) {
+  if (!value) return '';
+  const d = new Date(value + 'T00:00:00');
+  if (Number.isNaN(d.getTime())) return value;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diff = Math.round((d - today) / 86400000);
+  if (diff === 0) return '今天';
+  if (diff === 1) return '明天';
+  if (diff > 1) return `${diff} 天后`;
+  if (diff === -1) return '昨天';
+  return value;
+}
+
+function _upcomingEvents(items) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return items
+    .filter(item => {
+      if (!item.event_at) return false;
+      const d = new Date(item.event_at + 'T00:00:00');
+      return !Number.isNaN(d.getTime()) && d >= today;
+    })
+    .sort((a, b) => String(a.event_at).localeCompare(String(b.event_at)));
+}
+
+function _timelineCard(item) {
+  const pinned = Number(item.pinned) === 1;
+  const source = String(item.source_excerpt || '').trim();
+  const sourceShort = source.length > 120 ? source.slice(0, 120) + '…' : source;
+  const eventDate = item.event_at
+    ? `<span class="timeline-event-date" title="事件日期 ${escapeHtml(item.event_at)}">${escapeHtml(_eventDateLabel(item.event_at))}</span>`
+    : '';
+  return `<div class="timeline-card${pinned ? ' is-pinned' : ''}" data-id="${item.id}">
+    <div class="timeline-card-head">
+      <span class="timeline-type${item.event_type === 'event' ? ' is-event' : ''}">${escapeHtml(_timelineType(item))}</span>
+      <span class="timeline-time">${_timelineTime(item.ts)}</span>
+      ${eventDate}
+      ${pinned ? '<span class="timeline-pin-badge">置顶</span>' : ''}
+    </div>
+    <div class="timeline-content">${escapeHtml(item.fact)}</div>
+    ${source ? `<div class="timeline-source" title="${escapeHtml(source)}">因为你说过：“${escapeHtml(sourceShort)}”</div>` : ''}
+    <div class="timeline-actions">
+      <button type="button" onclick="toggleTimelinePin(${item.id})">${pinned ? '取消置顶' : '置顶'}</button>
+      <button type="button" onclick="startTimelineEdit(${item.id})">编辑</button>
+      <button type="button" class="is-danger" onclick="forgetTimelineItem(${item.id})">忘记</button>
+    </div>
+  </div>`;
+}
+
+function renderMemoryTimeline() {
+  const el = document.getElementById('memoryTimeline');
+  if (!el) return;
+  const items = _timelineFiltered();
+  if (!items.length) {
+    const hint = (_timelineItems || []).length === 0
+      ? '还没有可以组成时间线的记忆。多聊几次，她会把重要的事记在这里。'
+      : '没有匹配的记忆，试试换个关键词或分类。';
+    el.innerHTML = `<div class="timeline-empty">${hint}</div>`;
+    return;
+  }
+
+  const upcoming = _upcomingEvents(items);
+  const upcomingHtml = upcoming.length
+    ? `<div class="timeline-upcoming">
+        <div class="timeline-upcoming-title">接下来</div>
+        ${upcoming.map(item => `<button type="button" class="timeline-upcoming-item" onclick="focusTimelineItem(${item.id})">
+          <span class="timeline-upcoming-date">${escapeHtml(_eventDateLabel(item.event_at))}</span>
+          <span class="timeline-upcoming-text">${escapeHtml(item.fact)}</span>
+        </button>`).join('')}
+      </div>`
+    : '';
+
+  const groups = new Map();
+  items.forEach(item => {
+    const day = _timelineDay(item.ts);
+    if (!groups.has(day)) groups.set(day, []);
+    groups.get(day).push(item);
+  });
+
+  el.innerHTML = upcomingHtml + Array.from(groups.entries()).map(([day, list]) => `
+    <div class="timeline-group">
+      <div class="timeline-date">${escapeHtml(day)}</div>
+      ${list.map(_timelineCard).join('')}
+    </div>
+  `).join('');
+}
+
+window.focusTimelineItem = function(id) {
+  const card = document.querySelector(`.timeline-card[data-id="${id}"]`);
+  if (!card) return;
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  card.classList.remove('timeline-flash');
+  void card.offsetWidth;
+  card.classList.add('timeline-flash');
+  setTimeout(() => card.classList.remove('timeline-flash'), 1200);
+};
+
+async function loadMemoryTimeline() {
+  const el = document.getElementById('memoryTimeline');
+  if (!el) return;
+  el.hidden = false;
+  el.innerHTML = '<div class="timeline-empty">正在整理记忆…</div>';
+  try {
+    const resp = await fetch(`/api/timeline?sid=${encodeURIComponent(sessionId)}&limit=100`);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    _timelineItems = Array.isArray(data.items) ? data.items : [];
+    renderMemoryTimeline();
+  } catch (e) {
+    console.warn('timeline load fail:', e);
+    el.innerHTML = '<div class="timeline-empty">时间线加载失败，请稍后再试。</div>';
+  }
+}
+
+function setMemoryView(view) {
+  _memView = view === 'timeline' ? 'timeline' : 'list';
+  document.querySelectorAll('.mem-view-btn').forEach(btn =>
+    btn.classList.toggle('active', btn.dataset.view === _memView)
+  );
+  const list = document.getElementById('memoryList');
+  const timeline = document.getElementById('memoryTimeline');
+  if (list) list.hidden = _memView === 'timeline';
+  if (timeline) timeline.hidden = _memView !== 'timeline';
+  if (_memView === 'timeline') loadMemoryTimeline();
+  else renderMemoryList();
+}
+
+async function _refreshMemoryAfterChange() {
+  try {
+    await apiLoadMemory();
+    renderMemoryStats();
+    renderProfileList();
+    loadMemoryCurve();
+  } catch (e) {
+    console.warn('refresh memory fail:', e);
+  }
+}
+
+window.toggleTimelinePin = async function(id) {
+  const item = (_timelineItems || []).find(i => Number(i.id) === Number(id));
+  if (!item) return;
+  const next = Number(item.pinned) === 1 ? 0 : 1;
+  try {
+    const resp = await fetch('/api/facts/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sid: sessionId, id: item.id, pinned: next === 1 })
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    item.pinned = next;
+    renderMemoryTimeline();
+  } catch (e) {
+    console.warn('pin memory fail:', e);
+    alert('置顶失败，请稍后重试。');
+  }
+};
+
+window.forgetTimelineItem = async function(id) {
+  const item = (_timelineItems || []).find(i => Number(i.id) === Number(id));
+  if (!item) return;
+  if (!confirm('让她忘记这条记忆吗？\n\n' + item.fact)) return;
+  try {
+    const resp = await fetch('/api/facts/forget', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sid: sessionId, id: item.id })
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    _timelineItems = _timelineItems.filter(i => Number(i.id) !== Number(id));
+    renderMemoryTimeline();
+    await _refreshMemoryAfterChange();
+  } catch (e) {
+    console.warn('forget memory fail:', e);
+    alert('忘记失败，请稍后重试。');
+  }
+};
+
+window.startTimelineEdit = function(id) {
+  const item = (_timelineItems || []).find(i => Number(i.id) === Number(id));
+  const card = document.querySelector(`.timeline-card[data-id="${id}"]`);
+  if (!item || !card) return;
+  const content = card.querySelector('.timeline-content');
+  if (!content) return;
+  content.innerHTML = `<textarea class="timeline-edit-input" rows="3">${escapeHtml(item.fact)}</textarea>` +
+    `<div class="timeline-edit-actions">` +
+    `<button type="button" onclick="saveTimelineEdit(${id})">保存</button>` +
+    `<button type="button" onclick="renderMemoryTimeline()">取消</button>` +
+    `</div>`;
+  const input = content.querySelector('textarea');
+  if (input) {
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+};
+
+window.saveTimelineEdit = async function(id) {
+  const item = (_timelineItems || []).find(i => Number(i.id) === Number(id));
+  const card = document.querySelector(`.timeline-card[data-id="${id}"]`);
+  const input = card?.querySelector('textarea');
+  if (!item || !input) return;
+  const value = input.value.trim();
+  if (!value) {
+    alert('记忆内容不能为空。');
+    return;
+  }
+  try {
+    const resp = await fetch('/api/facts/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sid: sessionId, id: item.id, fact: value })
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    item.fact = value;
+    renderMemoryTimeline();
+    await _refreshMemoryAfterChange();
+  } catch (e) {
+    console.warn('edit memory fail:', e);
+    alert('保存失败，请稍后重试。');
+  }
+};
+
+document.querySelectorAll('.mem-view-btn').forEach(btn => {
+  btn.addEventListener('click', () => setMemoryView(btn.dataset.view));
+});
 
 // Search
 document.getElementById('memorySearch')?.addEventListener('input', function() {
   _memSearch = this.value.trim();
-  renderMemoryList();
+  if (_memView === 'timeline') renderMemoryTimeline();
+  else renderMemoryList();
 });
 
 // Filters
@@ -154,7 +415,8 @@ document.querySelectorAll('.filter-tag').forEach(btn => {
     document.querySelectorAll('.filter-tag').forEach(b => b.classList.remove('active'));
     this.classList.add('active');
     _memFilter = this.dataset.cat;
-    renderMemoryList();
+    if (_memView === 'timeline') renderMemoryTimeline();
+    else renderMemoryList();
   });
 });
 
@@ -272,6 +534,7 @@ function renderRecallIntro() {
 
 // 点击召回结果，定位到下方对应的记忆并短暂高亮
 function _focusMemoryFact(id) {
+  if (_memView !== 'list') setMemoryView('list');
   _memFilter = 'all';
   _memSearch = '';
   const search = document.getElementById('memorySearch');

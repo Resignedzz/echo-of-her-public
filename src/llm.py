@@ -8,6 +8,7 @@ import re
 import urllib.request
 import os
 import asyncio
+from datetime import date
 
 import aiohttp
 
@@ -330,7 +331,10 @@ EXTRACT_PROMPT = (
     "你是一个记忆提取助手。根据以下对话，提取出关于用户的关键事实信息。\n"
     "只提取重要的、长期有价值的信息（如：名字、喜好、习惯、经历、关系等）。\n"
     "忽略闲聊和临时信息。\n"
-    "严格以 JSON 数组格式返回，每个元素包含 fact（事实描述）和 category（类别，如 preference/experience/relationship/habit/personal）。\n"
+    "今天是 {today}。如果信息里包含明确或可推算的日期/时间（如“明天”“下周三”“12月10日”），"
+    "请额外返回 event_at（格式 YYYY-MM-DD）；不确定就省略这个字段。\n"
+    "严格以 JSON 数组格式返回，每个元素包含 fact（事实描述）、category（类别，如 preference/experience/relationship/habit/personal），"
+    "以及可选的 event_at。\n"
     "如果没有值得记住的信息，返回空数组 []。\n"
     "只输出 JSON，不要输出其他内容。\n\n"
     "对话内容：\n{conversation}"
@@ -339,7 +343,7 @@ EXTRACT_PROMPT = (
 
 def extract_facts(user_msg: str, assistant_msg: str, model: str = None) -> list[dict]:
     conversation = f"用户: {user_msg}\n她: {assistant_msg}"
-    prompt = EXTRACT_PROMPT.format(conversation=conversation)
+    prompt = EXTRACT_PROMPT.format(today=date.today().isoformat(), conversation=conversation)
     result = chat_once([{"role": "user", "content": prompt}], model=model, temperature=0.1)
     result = result.strip()
     match = re.search(r'\[.*\]', result, re.DOTALL)
@@ -352,7 +356,11 @@ def extract_facts(user_msg: str, assistant_msg: str, model: str = None) -> list[
         valid = []
         for item in facts:
             if isinstance(item, dict) and "fact" in item:
-                valid.append({"fact": item["fact"], "category": item.get("category", "general")})
+                entry = {"fact": item["fact"], "category": item.get("category", "general")}
+                event_at = item.get("event_at")
+                if isinstance(event_at, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", event_at.strip()):
+                    entry["event_at"] = event_at.strip()
+                valid.append(entry)
         return valid
     except json.JSONDecodeError:
         return []

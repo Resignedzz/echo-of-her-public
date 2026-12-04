@@ -34,6 +34,7 @@ from . import db
 from . import memory_vectors
 from . import tts
 from . import emotion
+from . import emotion_fusion
 
 # 对话温度：压低采样方差（同一问题不该给出互相矛盾的事实）。
 # 默认 0；想要更活泼的语气可设 CHAT_TEMPERATURE=0.3
@@ -88,9 +89,29 @@ class FactDeleteReq(BaseModel):
     sid: str
     id: int
 
+class FactUpdateReq(BaseModel):
+    sid: str
+    id: int
+    fact: Optional[str] = None
+    category: Optional[str] = None
+    importance: Optional[float] = None
+    pinned: Optional[bool] = None
+
+class FactForgetReq(BaseModel):
+    sid: str
+    id: int
+
 class FactSearchReq(BaseModel):
     sid: str
     query: str
+
+class EmotionFuseReq(BaseModel):
+    camera_mood: Optional[str] = None
+    camera_confidence: Optional[float] = None
+    voice_mood: Optional[str] = None
+    voice_confidence: Optional[float] = None
+    text_mood: Optional[str] = None
+    text_confidence: Optional[float] = None
 
 class ChatReq(BaseModel):
     sid: str
@@ -98,6 +119,8 @@ class ChatReq(BaseModel):
     voice: str = "xiaoxiao"
     mood: str = "neutral"
     system_prompt: str = ""  # 前端传入完整 system prompt
+    internal: bool = False  # 主动消息/事件提醒等内部调用：不写入用户历史、不触发学习
+    emotion: Optional[EmotionFuseReq] = None  # 三路情绪（文本/语音/摄像头），用于后端融合
 
 class ImportChatReq(BaseModel):
     sid: str
@@ -562,6 +585,33 @@ async def api_delete_fact(req: FactDeleteReq):
     return {"ok": True}
 
 
+@app.get("/api/timeline", summary="获取记忆时间线")
+async def api_timeline(sid: str = Query(...), limit: int = Query(100)):
+    return {"ok": True, "items": db.facts_timeline(sid, limit)}
+
+
+@app.post("/api/facts/update", summary="编辑一条记忆")
+async def api_update_fact(req: FactUpdateReq):
+    ok = db.facts_update(
+        req.sid, req.id,
+        fact=req.fact,
+        category=req.category,
+        importance=req.importance,
+        pinned=req.pinned,
+    )
+    if not ok:
+        raise HTTPException(404, "记忆不存在或没有修改")
+    return {"ok": True}
+
+
+@app.post("/api/facts/forget", summary="让一条记忆淡出")
+async def api_forget_fact(req: FactForgetReq):
+    ok = db.facts_forget(req.sid, req.id)
+    if not ok:
+        raise HTTPException(404, "记忆不存在")
+    return {"ok": True}
+
+
 @app.get("/api/facts/stats", summary="记忆统计")
 async def api_get_facts_stats(sid: str = Query(...)):
     return db.facts_stats(sid)
@@ -713,9 +763,10 @@ async def api_chat(req: ChatReq):
     接收用户消息 → 构建上下文 → 流式返回 LLM 回复 → 后台提取记忆
     前端通过 SSE 接收流式文本。
     """
-    # 保存用户消息（确保 session 存在）
+    # 保存用户消息（确保 session 存在）；内部调用（主动消息/事件提醒）不写入历史
     db.session_get_or_create(req.sid)
-    db.messages_save(req.sid, "user", _visible_user_text(req.message))
+    if not req.internal:
+        db.messages_save(req.sid, "user", _visible_user_text(req.message))
 
     turn_id = uuid.uuid4().hex[:12]
     _t0 = time.monotonic()
@@ -724,7 +775,8 @@ async def api_chat(req: ChatReq):
     print(f"[T] {turn_id} start", flush=True)
 
     # M4：用户开口了，先把上一轮"他要建议还是陪伴"的预测与实际对照落库
-    resolve_need_prediction(req.sid, req.message, turn_id)
+    if not req.internal:
+        resolve_need_prediction(req.sid, req.message, turn_id)
 
     # 构建系统提示
     system_prompt = req.system_prompt or (
@@ -794,64 +846,81 @@ async def api_chat(req: ChatReq):
     # 技能路由：判断这轮要不要真的动手（默认不动；不确信、失败、超时都静默降级）
     _m_skill = ""
     _routed = None
-    try:
-        # 上一轮技能结果若被用户否定或重问，先记失败，再处理本轮
-        mark_rejection(req.sid, req.message)
-        mark_reask(req.sid, req.message)
-        # P4.3 复合任务聊天入口：明确的"查资料+整理成文"优先生成编排草案（L2 待审），
-        # 而不是只跑单技能 researcher；批准≠执行，草案需用户在学习设置页确认
-        from .skills.skill_orchestrator import create_draft, suggest_for_message
-        _spec = suggest_for_message(req.message)
-        _draft = create_draft(req.sid, _spec) if _spec else {"ok": False}
-        if _draft.get("ok"):
-            system_prompt += (
-                f"\n\n系统提示：用户这条消息是「查资料并整理成文」的复合任务。"
-                f"已生成两步方案（researcher 查资料 → writer 整理成文）并放入待审队列"
-                f"（编号 {_draft['id']}），需用户在学习设置页批准后才会执行。"
-                f"请用一两句话告诉他方案已备好、等他批准，不要假装已经完成。"
-            )
-        else:
-            _routed = await route_and_run(req.sid, req.message, turn_id=turn_id)
-            if _routed:
-                _m_skill = _routed["injection"]
-                system_prompt += _m_skill
-    except Exception as e:
-        logging.warning(f"技能路由失败（已忽略）: {e}")
+    if not req.internal:
+        try:
+            # 上一轮技能结果若被用户否定或重问，先记失败，再处理本轮
+            mark_rejection(req.sid, req.message)
+            mark_reask(req.sid, req.message)
+            # P4.3 复合任务聊天入口：明确的"查资料+整理成文"优先生成编排草案（L2 待审），
+            # 而不是只跑单技能 researcher；批准≠执行，草案需用户在学习设置页确认
+            from .skills.skill_orchestrator import create_draft, suggest_for_message
+            _spec = suggest_for_message(req.message)
+            _draft = create_draft(req.sid, _spec) if _spec else {"ok": False}
+            if _draft.get("ok"):
+                system_prompt += (
+                    f"\n\n系统提示：用户这条消息是「查资料并整理成文」的复合任务。"
+                    f"已生成两步方案（researcher 查资料 → writer 整理成文）并放入待审队列"
+                    f"（编号 {_draft['id']}），需用户在学习设置页批准后才会执行。"
+                    f"请用一两句话告诉他方案已备好、等他批准，不要假装已经完成。"
+                )
+            else:
+                _routed = await route_and_run(req.sid, req.message, turn_id=turn_id)
+                if _routed:
+                    _m_skill = _routed["injection"]
+                    system_prompt += _m_skill
+        except Exception as e:
+            logging.warning(f"技能路由失败（已忽略）: {e}")
 
     print(f"[T] {turn_id} router_done {time.monotonic() - _t0:.2f}s", flush=True)
 
-    # 思考留痕：act / observe（纯观测，失败不影响回复）
+    # 三路情绪融合 → tone_hint 注入（让她的回复贴合他此刻的情绪背景）
+    _m_emotion = ""
     try:
-        if _routed:
-            meta = _routed.get("meta") or {}
-            db.thought_trace_add(
-                req.sid, turn_id, 2, "act",
-                content=f"调用 {meta.get('skill')}（置信度 {meta.get('confidence')}）",
-                ref=meta.get("skill", ""),
-            )
-            db.thought_trace_add(
-                req.sid, turn_id, 3, "observe",
-                content=f"素材 {meta.get('result_len', 0)} 字",
-                latency_ms=meta.get("elapsed_ms"),
-            )
+        if req.emotion is not None:
+            _fused = emotion_fusion.fuse(**req.emotion.model_dump())
+            _hint = _fused.get("tone_hint") or ""
         else:
-            db.thought_trace_add(req.sid, turn_id, 2, "act", content="不动手（直接对话）")
+            _hint = emotion_fusion.get_tone_hint(max_age=600)
+        if _hint:
+            _m_emotion = f"\n\n### 此刻的情绪氛围\n{_hint}"
+            system_prompt += _m_emotion
     except Exception as e:
-        logging.debug(f"[trace] act 留痕失败: {e}")
+        logging.debug(f"[emotion] 融合失败（已忽略）: {e}")
 
-    # Step 0 基线：记录 chat 层 prompt 分层长度（纯观测）
-    db.prompt_metrics_save(req.sid, "chat", {
-        "frontend": len(req.system_prompt or "") or (
-            len(system_prompt) - len(_m_facts) - len(_m_summary) - len(_m_pref)
-            - len(_m_growth) - len(_m_stance) - len(_m_skill)
-        ),
-        "facts": len(_m_facts),
-        "summary": len(_m_summary),
-        "preference": len(_m_pref),
-        "growth": len(_m_growth),
-        "stance": len(_m_stance),
-        "skill": len(_m_skill),
-    }, len(system_prompt))
+    # 思考留痕与 prompt 指标：内部调用不算一轮对话，避免污染观测数据
+    if not req.internal:
+        try:
+            if _routed:
+                meta = _routed.get("meta") or {}
+                db.thought_trace_add(
+                    req.sid, turn_id, 2, "act",
+                    content=f"调用 {meta.get('skill')}（置信度 {meta.get('confidence')}）",
+                    ref=meta.get("skill", ""),
+                )
+                db.thought_trace_add(
+                    req.sid, turn_id, 3, "observe",
+                    content=f"素材 {meta.get('result_len', 0)} 字",
+                    latency_ms=meta.get("elapsed_ms"),
+                )
+            else:
+                db.thought_trace_add(req.sid, turn_id, 2, "act", content="不动手（直接对话）")
+        except Exception as e:
+            logging.debug(f"[trace] act 留痕失败: {e}")
+
+        # Step 0 基线：记录 chat 层 prompt 分层长度（纯观测）
+        db.prompt_metrics_save(req.sid, "chat", {
+            "frontend": len(req.system_prompt or "") or (
+                len(system_prompt) - len(_m_facts) - len(_m_summary) - len(_m_pref)
+                - len(_m_growth) - len(_m_stance) - len(_m_skill) - len(_m_emotion)
+            ),
+            "facts": len(_m_facts),
+            "summary": len(_m_summary),
+            "preference": len(_m_pref),
+            "growth": len(_m_growth),
+            "stance": len(_m_stance),
+            "skill": len(_m_skill),
+            "emotion": len(_m_emotion),
+        }, len(system_prompt))
 
     # 后台滚动摘要（积攒够一批才真正调用 LLM）
     asyncio.create_task(_roll_summary(req.sid))
@@ -875,25 +944,30 @@ async def api_chat(req: ChatReq):
                 continue
             messages.append({"role": msg["role"], "content": content})
 
+    # 内部调用不落库用户消息，这里临时补进上下文后再发给模型
+    if req.internal:
+        messages.append({"role": "user", "content": req.message})
+
     # 能力路由成功时，把资料追加到本轮用户消息末尾：模型对最后一条用户消息最敏感，
     # 只放在 system 里容易被前几轮的"查不了"惯性带偏
     if _routed and (_routed.get("skill") or "").startswith("capability:"):
         from .reply_repair import inject_capability_reference
         inject_capability_reference(messages, _routed.get("output") or "")
 
-    # 思考留痕：think（存上下文快照，供重放干预）
-    try:
-        db.thought_trace_add(
-            req.sid, turn_id, 1, "think",
-            content=(
-                f"事实 {len(facts)} 条 / 摘要 {'有' if _m_summary else '无'} / "
-                f"偏好 {'有' if _m_pref else '无'} / 人格 {'有' if _m_growth else '无'}"
-            ),
-            ref=",".join(str(f.get("id")) for f in facts[:8]),
-            snapshot=json.dumps(messages, ensure_ascii=False),
-        )
-    except Exception as e:
-        logging.debug(f"[trace] think 留痕失败: {e}")
+    # 思考留痕：think（存上下文快照，供重放干预；内部调用跳过）
+    if not req.internal:
+        try:
+            db.thought_trace_add(
+                req.sid, turn_id, 1, "think",
+                content=(
+                    f"事实 {len(facts)} 条 / 摘要 {'有' if _m_summary else '无'} / "
+                    f"偏好 {'有' if _m_pref else '无'} / 人格 {'有' if _m_growth else '无'}"
+                ),
+                ref=",".join(str(f.get("id")) for f in facts[:8]),
+                snapshot=json.dumps(messages, ensure_ascii=False),
+            )
+        except Exception as e:
+            logging.debug(f"[trace] think 留痕失败: {e}")
 
     print(f"[T] {turn_id} stream_start {time.monotonic() - _t0:.2f}s", flush=True)
 
@@ -953,54 +1027,57 @@ async def api_chat(req: ChatReq):
         # 如果清理后为空或太短，不保存
         if clean_reply and len(clean_reply) > 1:
             db.messages_save(req.sid, "assistant", clean_reply)
-            try:
-                db.thought_trace_add(req.sid, turn_id, 4, "reply", content=clean_reply)
-            except Exception as e:
-                logging.debug(f"[trace] reply 留痕失败: {e}")
-            # M5：拒绝用户请求时留样本（依据已随 prompt 注入），供人工评审
-            capture_refusal(
-                req.sid, req.message, clean_reply,
-                _routed["skill"] if _routed else "", _stance_evidence,
-                [f.get("fact", "") for f in facts],
-            )
-            # D：能力型拒绝 → 生成一条能力申请，等用户批准后再补知识/接数据源
-            try:
-                from .capability import capture_request
-                capture_request(
+            if not req.internal:
+                try:
+                    db.thought_trace_add(req.sid, turn_id, 4, "reply", content=clean_reply)
+                except Exception as e:
+                    logging.debug(f"[trace] reply 留痕失败: {e}")
+                # M5：拒绝用户请求时留样本（依据已随 prompt 注入），供人工评审
+                capture_refusal(
                     req.sid, req.message, clean_reply,
-                    _routed["skill"] if _routed else "",
+                    _routed["skill"] if _routed else "", _stance_evidence,
+                    [f.get("fact", "") for f in facts],
                 )
-            except Exception as e:
-                logging.debug(f"[capability] 申请识别失败（已忽略）: {e}")
-            # M4：这一轮结束，预测他下一句更需要建议还是陪伴（纯观测）
-            predict_next_need(req.sid, turn_id)
+                # D：能力型拒绝 → 生成一条能力申请，等用户批准后再补知识/接数据源
+                try:
+                    from .capability import capture_request
+                    capture_request(
+                        req.sid, req.message, clean_reply,
+                        _routed["skill"] if _routed else "",
+                    )
+                except Exception as e:
+                    logging.debug(f"[capability] 申请识别失败（已忽略）: {e}")
+                # M4：这一轮结束，预测他下一句更需要建议还是陪伴（纯观测）
+                predict_next_need(req.sid, turn_id)
 
         # 通知学习调度器：一轮对话完成（静默 5 分钟后触发增量提炼）
-        get_learning_scheduler().notify_turn(req.sid)
+        if not req.internal:
+            get_learning_scheduler().notify_turn(req.sid)
         print(f"[T] {turn_id} done {time.monotonic() - _t0:.2f}s", flush=True)
 
-        # 后台提取记忆（非阻塞，fire-and-forget）
-        asyncio.create_task(_extract_and_save_facts(req.sid, req.message, full_reply))
+        if not req.internal:
+            # 后台提取记忆（非阻塞，fire-and-forget）
+            asyncio.create_task(_extract_and_save_facts(req.sid, req.message, full_reply))
 
-        # 技能结果在回复完成后异步判分；不增加前台首字延迟
-        if _routed:
-            asyncio.create_task(_check_and_trace(
-                req.sid, turn_id, req.message,
-                _routed["skill"], _routed["output"], clean_reply,
-            ))
+            # 技能结果在回复完成后异步判分；不增加前台首字延迟
+            if _routed:
+                asyncio.create_task(_check_and_trace(
+                    req.sid, turn_id, req.message,
+                    _routed["skill"], _routed["output"], clean_reply,
+                ))
 
-        # 后台学习用户偏好（非阻塞）
-        asyncio.create_task(_learn_preferences(req.sid, req.message, full_reply))
+            # 后台学习用户偏好（非阻塞）
+            asyncio.create_task(_learn_preferences(req.sid, req.message, full_reply))
 
-        # P4：她若有备好的主动提问（知识空白），顺势在回复后发问
-        try:
-            proactive_q = get_learning_scheduler().pop_proactive_question(req.sid)
-        except Exception:
-            proactive_q = None
-        if proactive_q:
-            ask_chunk = f"\n\n{proactive_q}"
-            yield f"data: {json.dumps({'type': 'text', 'content': ask_chunk}, ensure_ascii=False)}\n\n"
-            db.messages_save(req.sid, "assistant", proactive_q)
+            # P4：她若有备好的主动提问（知识空白），顺势在回复后发问
+            try:
+                proactive_q = get_learning_scheduler().pop_proactive_question(req.sid)
+            except Exception:
+                proactive_q = None
+            if proactive_q:
+                ask_chunk = f"\n\n{proactive_q}"
+                yield f"data: {json.dumps({'type': 'text', 'content': ask_chunk}, ensure_ascii=False)}\n\n"
+                db.messages_save(req.sid, "assistant", proactive_q)
 
         yield "data: [DONE]\n\n"
 
@@ -1418,7 +1495,7 @@ async def _extract_and_save_facts(sid: str, user_msg: str, assistant_msg: str):
         # 既不能阻塞事件循环，也不能和前台合成并发抢 DeepSeek
         facts = await llm.run_background(llm.extract_facts, user_msg, assistant_msg)
         if facts:
-            db.facts_save_batch(sid, facts)
+            db.facts_save_batch(sid, facts, source_excerpt=user_msg[:300])
     except Exception:
         pass  # 提取失败不影响对话
 
@@ -1539,6 +1616,16 @@ async def api_extract_facts(req: ExtractFactsReq):
 @app.get("/api/emotion", summary="获取最新情绪状态")
 async def api_get_emotion():
     return emotion.get_latest_emotion()
+
+
+@app.post("/api/emotion/fuse", summary="三路情绪融合（文本/语音/摄像头）")
+async def api_emotion_fuse(req: EmotionFuseReq):
+    return emotion_fusion.fuse(**req.model_dump())
+
+
+@app.get("/api/emotion/fused", summary="读取最近一次融合结果")
+async def api_emotion_fused():
+    return emotion_fusion.get_fused()
 
 
 @app.get("/api/capture", summary="拍照并分析情绪")
