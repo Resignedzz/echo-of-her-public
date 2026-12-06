@@ -338,6 +338,22 @@ const MAX_CTX=10;
 let lastInputType='react';
 let lastMsgTime=Date.now();
 
+// 感知结果 → 回应策略（语气/长度/主动性），只注入提示，不影响安全逻辑
+function _responsePolicyPrompt(){
+  try{
+    if(!window.ResponsePolicy||!window.EmotionState)return '';
+    const plan=window.ResponsePolicy.derive(window.EmotionState.snapshot(),{
+      quietHours:(typeof inQuietHours==='function')?inQuietHours():false,
+      inConversation:true,
+      lastUserMsgAgeMs:lastMsgTime?Date.now()-lastMsgTime:null
+    });
+    const txt=window.ResponsePolicy.toPrompt(plan);
+    window.__lastPolicyPlan=plan;
+    window.__lastPolicyPrompt=txt;
+    return txt;
+  }catch(e){return ''}
+}
+
 function sysPrompt(){
   // 如果后端有 persona prompt，用后端的 + 追加实时上下文
   if (_cachedSysPrompt) {
@@ -349,6 +365,7 @@ function sysPrompt(){
     } else if (trend.lowCount >= 3) {
       p += '\n\n### 你感觉到的趋势\n他最近好像一直不太开心，陪着他就好。';
     }
+    p += _responsePolicyPrompt();
     return p;
   }
 
@@ -396,6 +413,7 @@ function sysPrompt(){
     base+='\n\n### 你了解的关于他的事\n'+window._userProfile.slice(0,15).map(p=>'- '+(p.key||'')+': '+(p.value||'')).join('\n');
   }
 
+  base += _responsePolicyPrompt();
   return base;
 }
 
@@ -889,21 +907,106 @@ function _detMoodLegacy(t){
   return max>=1?best:'neutral';
 }
 
-// 低成本语音情绪：不看内容，只看"说得有多大声、多快"
-// 只做两个方向，避免误判——激动 → happy，低落 → sad；其余交给文本情绪
+// 语音情绪：不判断"绝对多大声/多快"，而是相对本人基线的 dB / 半音 / 语速倍率
+// 没有校准档案时退回旧的绝对阈值，保证兼容
 function _voiceMood(text){
   const s=_lastVoiceStats;
   if(!s||!s.speechSec||s.speechSec<0.8)return null;
   const chars=(text.match(/[\u4e00-\u9fa5a-zA-Z0-9]/g)||[]).length;
   if(chars<4)return null;
   const rate=chars/s.speechSec;            // 有效语速：字/秒（只算有人声的帧）
+
+  const prof=window.EmotionProfile;
+  if(prof&&typeof prof.voiceNormalize==='function'){
+    const f=prof.voiceNormalize({f0:s.f0,f0Std:s.f0Std,avgRms:s.avgRms,noiseRms:s.noiseRms,rate});
+    if(!f.ok){
+      console.log('[Voice] 跳过分析（'+(f.snrDb==null?'音高/能量不足':'SNR '+(f.snrDb||0).toFixed(1)+'dB')+'）');
+      return null;
+    }
+    let mood=null,strength=0;
+    if(f.db>=3&&f.semis>=1.5&&f.rateRatio>=0.95){
+      mood='happy';strength=(f.db-3)/6+Math.max(0,f.semis)/3+Math.max(0,f.rateRatio-1)/0.5;
+    }else if(f.db<=-4&&f.semis<=-1.0&&f.rateRatio<=0.95){
+      mood='sad';strength=(-f.db-4)/6+Math.max(0,-f.semis)/3+Math.max(0,1-f.rateRatio)/0.5;
+    }else if(f.db>=2&&f.rateRatio>=1.25){
+      mood='happy';strength=(f.db-2)/6+Math.max(0,f.rateRatio-1.2)/0.5;
+    }else if(f.db<=-3&&f.rateRatio<=0.8){
+      mood='sad';strength=(-f.db-3)/6+Math.max(0,0.9-f.rateRatio)/0.5;
+    }
+    // 语速基线缓慢跟随说话习惯（只在已校准后）
+    if(f.calibrated&&rate>1.5&&rate<12){
+      try{prof.update({voice:{rateRef:f.rateRef*0.95+rate*0.05}});}catch(e){}
+    }
+    const conf=Math.max(0.3,Math.min(0.85,0.35+0.2*strength));
+    console.log('[Voice] dB='+f.db.toFixed(1)+' semis='+f.semis.toFixed(1)
+      +' rate×'+f.rateRatio.toFixed(2)+' SNR='+(f.snrDb==null?'-':f.snrDb.toFixed(1))
+      +' → '+(mood?mood+'(conf='+conf.toFixed(2)+')':'不干预'));
+    return mood?{mood,confidence:conf}:null;
+  }
+
+  // 兼容旧逻辑（无 EmotionProfile 时）
   let mood=null;
   if(s.avgRms>=0.11||rate>=6.0)mood='happy';
   else if(s.avgRms<=0.03&&rate<=3.2)mood='sad';
   console.log('[Voice] avgRms='+s.avgRms.toFixed(3)+' peak='+s.peakRms.toFixed(3)
     +' speech='+s.speechSec.toFixed(1)+'s rate='+rate.toFixed(1)+'字/秒 → '+(mood||'不干预'));
-  return mood;
+  return mood?{mood,confidence:0.5}:null;
 }
+
+// 语音校准：采集 ms 毫秒自然说话，取 F0/RMS 中位数作为个人基线
+window.EmotionVoiceCalibration={
+  async start(ms=8000){
+    try{
+      if(isLis||isStt||isSheSpk||isProc)return {ok:false,error:'请等她说完或识别结束后再试'};
+      if(!micStr){const ok=await initMic();if(!ok)return {ok:false,error:'麦克风不可用'};}
+      if(!aCtx)return {ok:false,error:'音频未初始化'};
+      if(aCtx.state==='suspended')await aCtx.resume();
+      return await new Promise(resolve=>{
+        let done=false;
+        const f0s=[],rmss=[];
+        const src=aCtx.createMediaStreamSource(micStr);
+        const proc=aCtx.createScriptProcessor(4096,1,1);
+        const mute=aCtx.createGain();mute.gain.value=0;
+        const endAt=performance.now()+Math.max(2000,ms);
+        let timer=null;
+        function finish(payload){
+          if(done)return;done=true;
+          clearTimeout(timer);
+          try{proc.onaudioprocess=null}catch(e){}
+          try{proc.disconnect()}catch(e){}
+          try{src.disconnect()}catch(e){}
+          try{mute.disconnect()}catch(e){}
+          resolve(payload);
+        }
+        proc.onaudioprocess=(e)=>{
+          if(done)return;
+          const b=e.inputBuffer.getChannelData(0);
+          let rms=0;
+          for(let i=0;i<b.length;i++)rms+=b[i]*b[i];
+          rms=Math.sqrt(rms/b.length);
+          if(rms>0.015){
+            rmss.push(rms);
+            const f0=_estimateF0(b,aCtx.sampleRate);
+            if(f0>0)f0s.push(f0);
+          }
+          if(performance.now()>=endAt){
+            if(rmss.length<20||f0s.length<8){
+              finish({ok:false,error:'没有采集到足够语音，请靠近麦克风再试'});
+              return;
+            }
+            const f0Ref=_median(f0s),rmsRef=_median(rmss);
+            const p=(window.EmotionProfile?window.EmotionProfile.load():null);
+            const rateRef=(p&&p.voice&&p.voice.rateRef)||4.5;
+            if(window.EmotionProfile)window.EmotionProfile.update({voice:{f0Ref,rmsRef,rateRef,calibratedAt:Date.now()}});
+            finish({ok:true,f0Ref,rmsRef,frames:f0s.length});
+          }
+        };
+        src.connect(proc);proc.connect(mute);mute.connect(aCtx.destination);
+        timer=setTimeout(()=>finish({ok:false,error:'校准超时'}),Math.max(2000,ms)+3000);
+      });
+    }catch(e){return {ok:false,error:(e&&e.message)||'语音校准失败'};}
+  }
+};
 
 // ── 人脸情绪接入三路融合：FaceMeshModule 识别到的表情持续写入 EmotionState ──
 (function bindFaceEmotionSource(){
@@ -1029,7 +1132,7 @@ async function doTurn(text, voiceMood){
     userMood=window.EmotionState.snapshot().label;
   }else if(voiceMood&&(userMood==='neutral'||userMood==='calm'||userMood==='thinking')){
     // 兜底：文本没给出明确情绪时，让语音的音量/语速补位（文本优先，避免误判覆盖语义）
-    userMood=voiceMood;
+    userMood=(typeof voiceMood==='string')?voiceMood:voiceMood.mood;
   }
   trackEmotion(text,'self',userMood);
   notifyPet(text, userMood, false);
@@ -1305,6 +1408,43 @@ function initRec(){
 
 // VAD 统计：beginLis 逐帧采集，stopLis 结算成 _lastVoiceStats（跨函数共享）
 let _vadFrameMs=16,_vadSpeechFrames=0,_vadRmsSum=0,_vadRmsPeak=0;
+let _vadF0Vals=[],_vadNoiseSum=0,_vadNoiseFrames=0;
+
+function _median(arr){
+  if(!arr||!arr.length)return 0;
+  const a=arr.slice().sort((x,y)=>x-y), m=a.length>>1;
+  return (a.length%2)?a[m]:(a[m-1]+a[m])/2;
+}
+
+// 轻量基频估计：降采样到 8k + 自相关，足够做"相对本人音高"的归一化
+function _estimateF0(buf,sr){
+  const target=8000;
+  const step=Math.max(1,Math.round(sr/target));
+  const n=Math.min(1024,Math.floor(buf.length/step));
+  if(n<256)return 0;
+  const x=new Float32Array(n);
+  let mean=0;
+  for(let i=0;i<n;i++){
+    let s=0;
+    for(let j=0;j<step;j++)s+=buf[i*step+j]||0;
+    x[i]=s/step;mean+=x[i];
+  }
+  mean/=n;
+  let e0=0;
+  for(let i=0;i<n;i++){x[i]-=mean;e0+=x[i]*x[i];}
+  if(e0<1e-6)return 0;
+  const minLag=Math.max(2,Math.floor(target/400));
+  const maxLag=Math.min(n-2,Math.floor(target/70));
+  let best=0,bestLag=0;
+  for(let lag=minLag;lag<=maxLag;lag++){
+    let corr=0;
+    for(let i=0;i+lag<n;i++)corr+=x[i]*x[i+lag];
+    const norm=corr/e0;
+    if(norm>best){best=norm;bestLag=lag;}
+  }
+  if(best<0.3||!bestLag)return 0;
+  return target/bestLag;
+}
 
 function beginLis(){
   if(micOff||isSheSpk||isProc||!micStr||!aCtx)return;
@@ -1317,6 +1457,7 @@ function beginLis(){
   // VAD: track consecutive silent frames to detect end of speech
   let silentFrames=0, speechFrames=0, hasSpeech=false, loudStreak=0;
   _vadRmsSum=0;_vadRmsPeak=0;_vadSpeechFrames=0;   // 人声帧的能量统计，用于低成本语音情绪判断
+  _vadF0Vals=[];_vadNoiseSum=0;_vadNoiseFrames=0;  // 基频 / 噪声底统计
   _lastVoiceStats=null;
   detectedSpeech=false;
   // 每个音频块的真实时长（4096 样本），按时间换算帧数，避免不同采样率下时长跑偏
@@ -1361,9 +1502,12 @@ function beginLis(){
           _vadSpeechFrames++;
           _vadRmsSum+=rms;
           if(rms>_vadRmsPeak)_vadRmsPeak=rms;
+          const f0=_estimateF0(inBuf,aCtx.sampleRate);
+          if(f0>0)_vadF0Vals.push(f0);
         }
       }else{
         loudStreak=0;
+        _vadNoiseSum+=rms;_vadNoiseFrames++;
         if(hasSpeech)silentFrames++;
       }
       // Early trigger: speech was detected and now silent for ~450ms
@@ -1402,11 +1546,21 @@ function stopLis(){
     return;
   }
   
-  // 说完时把音量/语速特征留下来，识别结果回来后一起判断情绪
+  // 说完时把音量/语速/音高特征留下来，识别结果回来后一起判断情绪
+  const f0=_median(_vadF0Vals);
+  let f0Std=0;
+  if(_vadF0Vals.length){
+    let ss=0;
+    for(const v of _vadF0Vals)ss+=(v-f0)*(v-f0);
+    f0Std=Math.sqrt(ss/_vadF0Vals.length);
+  }
   _lastVoiceStats={
     avgRms: _vadSpeechFrames ? _vadRmsSum/_vadSpeechFrames : 0,
     peakRms: _vadRmsPeak,
     speechSec: _vadSpeechFrames*_vadFrameMs/1000,
+    f0: f0,
+    f0Std: f0Std,
+    noiseRms: _vadNoiseFrames ? _vadNoiseSum/_vadNoiseFrames : 0,
   };
 
   // Encode Float32 → Int16 WAV（用真实采样率，服务端会重采样到 16k）
@@ -1589,9 +1743,10 @@ else if(isSheSpk){const t=Date.now()/1000;for(let i=0;i<bars;i++){const v=.3+.7*
 else{const t=Date.now()/1000;for(let i=0;i<bars;i++){const v=.08+.12*Math.sin(t*1.5+i*.3),h=Math.max(2,v*H*.4);wctx.fillStyle='rgba(126,200,160,'+(0.2+v*.3)+')';wctx.beginPath();wctx.roundRect(i*bw+1,(H-h)/2,bw-2,h,2);wctx.fill()}}
 }
 
-// 显式声明音频处理链：回声消除 + 降噪 + 自动增益（不依赖浏览器默认值）
+// 显式声明音频处理链：保留回声消除 + 降噪，关闭自动增益（AGC）
+// AGC 会把小声拉大、抹平音量起伏，破坏情绪判断需要的真实韵律动态
 const AUDIO_CONSTRAINTS={audio:{
-  echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1
+  echoCancellation:true,noiseSuppression:true,autoGainControl:false,channelCount:1
 }};
 async function _openMic(){
   try{
@@ -1610,6 +1765,7 @@ async function initMic(){
     const tr=micStr.getAudioTracks()[0];
     const st=(tr&&tr.getSettings)?tr.getSettings():{};
     console.log('[Mic] ready — aec='+st.echoCancellation+' ns='+st.noiseSuppression+' agc='+st.autoGainControl+' sr='+st.sampleRate);
+    if(st.autoGainControl) console.warn('[Mic] 设备仍启用了 AGC（可能被驱动强制），音量起伏会被压缩，韵律特征会受影响');
     const s=aCtx.createMediaStreamSource(micStr);anl=aCtx.createAnalyser();anl.fftSize=256;s.connect(anl);
     initWF();
     return true;

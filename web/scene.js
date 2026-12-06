@@ -22,6 +22,16 @@ ren.shadowMap.enabled = true;
 ren.shadowMap.type = THREE.PCFSoftShadowMap;
 C.appendChild(ren.domElement);
 
+// WebGL 上下文丢失/恢复：显存压力大时可能丢上下文，恢复后重新加载形象，避免白模
+ren.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  console.warn('[WebGL] context lost — 等待恢复后重新加载形象');
+}, false);
+ren.domElement.addEventListener('webglcontextrestored', () => {
+  console.warn('[WebGL] context restored — 重新加载形象');
+  if (_lastAvatarUrl) setTimeout(() => loadAvatar(_lastAvatarUrl), 300);
+}, false);
+
 // Initial size — wait for layout (sidebar applied) before measuring
 function applyRendererSize() {
   if (!C) return;
@@ -343,14 +353,86 @@ loader.register((parser) => new VRMLoaderPlugin(parser));
 
 // Global VRM instance (for expression control)
 let currentVRM = null;
+let _avatarLoadSeq = 0;   // 加载序号：只有最新一次加载的结果允许落地，避免并发加载互相覆盖
+let _lastAvatarUrl = null; // 最近一次请求的形象 URL（WebGL 恢复后自动重载）
 window._vrm = null;
 
-function loadAvatar(url) {
+// ── 形象贴图完整性检查 ──────────────────────────────────────
+// GLTFLoader 对单张贴图解码失败是"静默吞掉"的（loadTextureImage → catch → null），
+// 材质会保留默认白色 → 表现为白模/局部贴图缺失。这里在模型落地前检查并重试。
+const MAX_AVATAR_TEXTURE_RETRY = 2;
+
+function _avatarTextureHealth(gltf, root) {
+  const out = { expected: 0, missing: 0, missingNames: [] };
+  const parser = gltf.parser;
+  const json = parser && parser.json;
+  const assoc = parser && parser.associations;
+  if (!json || !assoc || !Array.isArray(json.materials)) return out;
+  const seen = new Set();
+  root.traverse(n => {
+    if (!n.isMesh) return;
+    const mats = Array.isArray(n.material) ? n.material : [n.material];
+    for (const m of mats) {
+      if (!m || seen.has(m)) continue;
+      seen.add(m);
+      const ref = assoc.get(m);
+      const def = ref && ref.materials != null ? json.materials[ref.materials] : null;
+      if (!def) continue;
+      const pbr = def.pbrMetallicRoughness || {};
+      const slots = [];
+      if (pbr.baseColorTexture) slots.push('map');
+      if (!m.isMeshBasicMaterial) {
+        if (pbr.metallicRoughnessTexture) slots.push('metalnessMap', 'roughnessMap');
+        if (def.normalTexture) slots.push('normalMap');
+        if (def.occlusionTexture) slots.push('aoMap');
+        if (def.emissiveTexture) slots.push('emissiveMap');
+      }
+      for (const slot of slots) {
+        out.expected++;
+        if (!m[slot]) {
+          out.missing++;
+          if (out.missingNames.length < 6) out.missingNames.push((m.name || 'material') + ':' + slot);
+        }
+      }
+    }
+  });
+  return out;
+}
+
+/** 提前把所有贴图上传到 GPU，避免首帧才批量上传造成局部缺失/卡顿 */
+function _preuploadAvatarTextures(root) {
+  if (!ren || !ren.initTexture) return 0;
+  const seen = new Set();
+  root.traverse(n => {
+    if (!n.isMesh) return;
+    const mats = Array.isArray(n.material) ? n.material : [n.material];
+    for (const m of mats) {
+      if (!m) continue;
+      for (const k in m) {
+        const t = m[k];
+        if (t && t.isTexture && !seen.has(t)) {
+          seen.add(t);
+          try { ren.initTexture(t); } catch (e) {}
+        }
+      }
+    }
+  });
+  return seen.size;
+}
+
+function loadAvatar(url, attempt = 0) {
+  _lastAvatarUrl = url;
+  const seq = ++_avatarLoadSeq;
   const ml = document.getElementById('ml');
   if (ml) ml.classList.add('visible');
+  window.__echoAvatarReady = false;
 
-  // Remove old model
-  if (model) { scene.remove(model); model = null; }
+  // Remove old model（释放 GPU 资源，避免反复换模型累积显存导致贴图加载不全）
+  if (model) {
+    scene.remove(model);
+    try { VRMUtils.deepDispose(model); } catch (e) { console.warn('dispose old avatar failed:', e); }
+    model = null;
+  }
   if (particleChar) {
     particleChar.dispose();
     particleChar = null;
@@ -358,10 +440,18 @@ function loadAvatar(url) {
   placeholder = null;
   currentVRM = null;
   window._vrm = null;
+  window.__VRM = null;
+  window.__VRMSprings = [];
 
   const isVRM = url.toLowerCase().endsWith('.vrm');
 
   loader.load(url, gltf => {
+    if (seq !== _avatarLoadSeq) {
+      // 已经有更新的加载请求：丢弃这次结果，避免旧模型覆盖新模型
+      console.warn('[Avatar] 丢弃过期加载结果:', url);
+      try { VRMUtils.deepDispose(gltf.userData.vrm?.scene || gltf.scene); } catch (e) {}
+      return;
+    }
     const vrm = gltf.userData.vrm;
     
     if (isVRM && vrm) {
@@ -377,6 +467,28 @@ function loadAvatar(url) {
       // 不要 -= Math.PI —— 那会让模型背对摄像机！
     } else {
       model = gltf.scene;
+    }
+
+    // 贴图完整性检查：GLTFLoader 解码失败会静默留白，检测到缺失先重试
+    const texHealth = _avatarTextureHealth(gltf, model);
+    window.__avatarTextureHealth = texHealth;
+    if (texHealth.missing > 0 && attempt < MAX_AVATAR_TEXTURE_RETRY) {
+      console.warn(`[Avatar] 贴图缺失 ${texHealth.missing}/${texHealth.expected}（${texHealth.missingNames.join(', ')}），第 ${attempt + 1} 次重试`);
+      try { VRMUtils.deepDispose(model); } catch (e) {}
+      model = null;
+      currentVRM = null;
+      window._vrm = null;
+      window.__VRM = null;
+      window.__VRMSprings = [];
+      setTimeout(() => {
+        if (seq === _avatarLoadSeq) loadAvatar(url, attempt + 1);
+      }, 600);
+      return;
+    }
+    if (texHealth.missing > 0) {
+      console.warn(`[Avatar] 贴图仍缺失 ${texHealth.missing}/${texHealth.expected}，继续加载（显存/解码受限）`);
+    } else if (texHealth.expected > 0) {
+      console.log(`[Avatar] 贴图完整 ${texHealth.expected}/${texHealth.expected}`);
     }
 
     // ── Auto-center & auto-scale ──
@@ -570,17 +682,20 @@ function loadAvatar(url) {
       console.log('Animation:', clip.name);
     }
 
+    _preuploadAvatarTextures(model);
     scene.add(model);
     if (ml) ml.classList.remove('visible');
 
     // Animate scale-in (use actual autoScale as target)
     const finalScale = model.userData.autoScale || 1;
-    model.scale.setScalar(0);
+    const scaleTarget = model;   // 固定目标，避免加载被切换后旧动画写到新模型上
+    scaleTarget.scale.setScalar(0);
     const start = performance.now();
     function scaleIn() {
+      if (scaleTarget !== model || !scaleTarget.parent) return;
       const p = Math.min(1, (performance.now() - start) / 800);
       const ease = 1 - Math.pow(1 - p, 3);
-      model.scale.setScalar(ease * finalScale);
+      scaleTarget.scale.setScalar(ease * finalScale);
       if (p < 1) requestAnimationFrame(scaleIn);
     }
     scaleIn();
@@ -728,7 +843,14 @@ function loadAvatar(url) {
     } catch (e) { console.error('avatar post-init failed:', e); }
 
   }, undefined, err => {
+    if (seq !== _avatarLoadSeq) return;   // 旧请求失败，不影响当前加载
     console.error('Avatar load failed:', err);
+    // 自定义模型失败时自动回退默认模型，避免只剩占位胶囊
+    if (url !== DEFAULT_AVATAR_URL) {
+      console.warn('[Avatar] 加载失败，回退默认模型:', DEFAULT_AVATAR_URL);
+      loadAvatar(DEFAULT_AVATAR_URL);
+      return;
+    }
     if (ml) ml.classList.remove('visible');
     // Fallback: create placeholder
     createPlaceholder();

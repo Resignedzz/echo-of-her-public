@@ -107,6 +107,32 @@
     return Math.max(0, Math.min(1, (cur - rest) / span));
   }
 
+  /** 从本地基线档案恢复 rest/span（显式校准过才生效，作为自适应初始种子） */
+  function _applySavedProfile() {
+    let p = null;
+    try { p = global.EmotionProfile ? global.EmotionProfile.load() : null; } catch (e) {}
+    const f = p && p.face;
+    if (!f || !f.rest || !f.span) return false;
+    for (const k of BS_NAMES) {
+      if (typeof f.rest[k] === 'number') _rest[k] = f.rest[k];
+      if (typeof f.span[k] === 'number') _span[k] = Math.max(SPAN_MIN, Math.min(0.9, f.span[k]));
+    }
+    _adaptSamples = 1;
+    log('profile restored (face rest/span)');
+    return true;
+  }
+
+  /** 人脸质量分：侧脸/低头/闭眼时降权，避免这些帧污染自适应基线 */
+  function calcQuality(aux) {
+    const yaw = Math.abs((aux.headPose && aux.headPose.yaw) || 0);
+    const pitch = Math.abs((aux.headPose && aux.headPose.pitch) || 0);
+    let q = 1;
+    if (yaw > 0.9) q *= 0.15; else if (yaw > 0.6) q *= 0.55;
+    if (pitch > 1.0) q *= 0.3; else if (pitch > 0.7) q *= 0.7;
+    if (typeof aux.eyeOpen === 'number' && aux.eyeOpen < 0.12) q *= 0.6;
+    return Math.max(0, Math.min(1, q));
+  }
+
   // 打分方式：对"该情绪的核心特征组"取加权平均（权重和 = 1）。
   // 早前用"加权和 / 全部权重和"，正常表情只激活部分特征时会被大量稀释，
   // 明明在笑却只有 20~30 分，越不过判定阈值 —— 这是"识别不准"的主因之一。
@@ -255,6 +281,9 @@
   const emotionCallbacks = [];
   let debug = false;
   const smoothing = {};  // EMA 平滑状态
+
+  // 校准采集：由主循环按真实检测帧累积，避免和 detectForVideo 并发
+  let _captureReq = null;  // {endAt,accum,max,samples,resolve,reject}
 
   function log(s) {
     console.log('[FaceMeshBS]', s);
@@ -459,6 +488,33 @@
           } catch (e) { /* landmark 特征失败不影响情绪分类 */ }
         }
 
+        // 校准采集模式：只累积原始 blendshape，不更新自适应/不判情绪
+        if (_captureReq) {
+          const req = _captureReq;
+          for (const k of Object.keys(bs)) {
+            req.accum[k] = (req.accum[k] || 0) + bs[k];
+            req.max[k] = Math.max(req.max[k] || 0, bs[k]);
+          }
+          req.samples++;
+          if (performance.now() >= req.endAt) {
+            _captureReq = null;
+            const mean = {};
+            for (const k of Object.keys(req.accum)) mean[k] = req.accum[k] / Math.max(1, req.samples);
+            req.resolve({ mean, max: req.max, samples: req.samples });
+          }
+          rafId = requestAnimationFrame(loop);
+          return;
+        }
+
+        // 质量门控：侧脸/低头/闭眼时不给情绪结论，也不污染自适应基线
+        const quality = calcQuality(aux);
+        if (quality < 0.35) {
+          emotionCallbacks.forEach(cb => cb({ facePresent: false, quality }));
+          if (debug) console.log('[FaceMeshBS] low quality frame skipped q=' + quality.toFixed(2));
+          rafId = requestAnimationFrame(loop);
+          return;
+        }
+
         // 时间型 EMA：帧率变化时响应速度保持一致
         const tSmooth = performance.now();
         const dtS = lastSmoothTime ? Math.min(0.5, (tSmooth - lastSmoothTime) / 1000) : 0.12;
@@ -479,13 +535,14 @@
         for (const k of ORDER) smoothed[k] = Math.max(0, Math.min(1, smoothed[k] / tot));
 
         const [mood, conf] = dominant(smoothed);
-        moodCallbacks.forEach(cb => cb(mood, conf));
-        emotionCallbacks.forEach(cb => cb({ ...smoothed, facePresent: true, ...aux }));
+        const qConf = conf * quality;
+        moodCallbacks.forEach(cb => cb(mood, qConf));
+        emotionCallbacks.forEach(cb => cb({ ...smoothed, facePresent: true, quality, ...aux }));
 
         if (debug) {
-          console.log('[FaceMeshBS] mood=' + LABELS[mood] + ' conf=' + (conf*100).toFixed(0) +
+          console.log('[FaceMeshBS] mood=' + LABELS[mood] + ' conf=' + (qConf*100).toFixed(0) +
             ' ' + ORDER.map(e => LABELS[e] + ':' + (smoothed[e]*100).toFixed(0)).join(' ') +
-            ' eyeO:' + aux.eyeOpen.toFixed(2) + ' mO:' + aux.mouthOpen.toFixed(2));
+            ' q:' + quality.toFixed(2) + ' eyeO:' + aux.eyeOpen.toFixed(2) + ' mO:' + aux.mouthOpen.toFixed(2));
         }
       } else {
         emotionCallbacks.forEach(cb => cb({ facePresent: false }));
@@ -779,6 +836,41 @@
     },
     startCalibration(n = 30) { return running ? calibrate(n) : Promise.resolve(false); },
     isCalibrating()    { return false; },
+
+    /** 采集一段时间内的原始 blendshape 均值/峰值（多步校准用） */
+    captureStep(ms = 3000) {
+      if (!running || !videoEl) return Promise.reject(new Error('face detector not running'));
+      if (_captureReq) return Promise.reject(new Error('capture already running'));
+      return new Promise((resolve, reject) => {
+        const req = {
+          accum: {}, max: {}, samples: 0, resolve, reject,
+          endAt: performance.now() + Math.max(800, ms),
+        };
+        _captureReq = req;
+        setTimeout(() => {
+          if (_captureReq !== req) return;
+          _captureReq = null;
+          reject(new Error('capture timeout (' + req.samples + ' frames)'));
+        }, Math.max(800, ms) + 5000);
+      });
+    },
+
+    /** 应用个体基线（校准流程保存后调用） */
+    applyProfile(rest, span) {
+      if (!rest || !span) return false;
+      for (const k of BS_NAMES) {
+        if (typeof rest[k] === 'number') _rest[k] = rest[k];
+        if (typeof span[k] === 'number') _span[k] = Math.max(SPAN_MIN, Math.min(0.9, span[k]));
+      }
+      baseline = null;
+      _adaptSamples = 1;
+      _diagDeltaPrinted = false;
+      _lastDominant = 'neutral';
+      lastSmoothTime = 0;
+      ORDER.forEach(k => delete smoothing[k]);
+      log('profile applied (face rest/span)');
+      return true;
+    },
     getStatus() {
       return {
         running: running,
@@ -791,6 +883,9 @@
   };
 
   global.FaceMeshModule = FaceMeshModule;
+
+  // 页面启动时恢复已保存的个体基线（没有档案则使用自适应默认值）
+  _applySavedProfile();
 
   // ===== 全局快捷键 =====
   // Ctrl+Shift+F 打开/关闭调试面板

@@ -279,116 +279,14 @@
   }
 
   // ================================================================
-  // 三路融合
+  // 三路融合：统一交给 Perception（web/perception.js）
+  // 本文件只做「输入 → Observation」适配，并保持旧 API 兼容。
   // ================================================================
-  const sources = { text: null, voice: null, face: null };
-  let fused = { valence: 0, arousal: 0, confidence: 0, label: 'neutral', sources: [], updatedAt: 0 };
-  let labelSince = 0;
   const history = [];
   const HISTORY_MAX = 20;
 
-  function _eff(source, state, ts) {
-    if (!state || state.conf <= 0) return 0;
-    const age = ts - state.ts;
-    if (age < 0 || age > HALF_LIFE[source] * 3) return 0;
-    return SOURCE_BASE[source] * state.conf * Math.pow(0.5, age / HALF_LIFE[source]);
-  }
-
-  const SAME_FAMILY = {
-    sad: ['sad', 'fearful', 'angry', 'embarrassed'],
-    fearful: ['sad', 'fearful', 'angry'],
-    angry: ['angry', 'sad', 'fearful'],
-    embarrassed: ['embarrassed', 'sad'],
-    happy: ['happy', 'affectionate'],
-    affectionate: ['happy', 'affectionate'],
-    calm: ['calm', 'neutral'],
-  };
-  function _sameFamily(a, b) {
-    return a === b || (SAME_FAMILY[a] || []).includes(b);
-  }
-
-  function recompute() {
-    const ts = now();
-    const entries = [];
-    for (const s of ['text', 'voice', 'face']) {
-      const w = _eff(s, sources[s], ts);
-      if (w > 0.01) entries.push({ source: s, state: sources[s], w });
-    }
-
-    const totalW = entries.reduce((a, e) => a + e.w, 0);
-    const targetV = totalW > 0 ? entries.reduce((a, e) => a + e.state.v * e.w, 0) / totalW : 0;
-    const targetA = totalW > 0 ? entries.reduce((a, e) => a + e.state.a * e.w, 0) / totalW : 0;
-    const targetC = clamp(totalW, 0, 1);
-
-    const first = fused.confidence <= 0.001 && fused.updatedAt === 0;
-    const alpha = first ? 1 : 0.35;
-    fused.valence = clamp(fused.valence + alpha * (targetV - fused.valence), -1, 1);
-    fused.arousal = clamp(fused.arousal + alpha * (targetA - fused.arousal), 0, 1);
-    fused.confidence = clamp(fused.confidence + (first ? 1 : 0.45) * (targetC - fused.confidence), 0, 1);
-
-    // 主导标签迟滞：各来源按有效权重投票
-    const support = {};
-    for (const e of entries) {
-      support[e.state.label] = (support[e.state.label] || 0) + e.w;
-    }
-    let candidate = 'neutral', bestSup = 0;
-    for (const [m, w] of Object.entries(support)) {
-      if (w > bestSup) { bestSup = w; candidate = m; }
-    }
-    if (targetC < 0.15) { candidate = 'neutral'; bestSup = 0; }
-
-    const cur = fused.label;
-    const curSup = support[cur] || 0;
-    const dwell = ts - labelSince;
-
-    if (cur === 'neutral') {
-      if (candidate !== 'neutral' && bestSup >= 0.2) {
-        fused.label = candidate;
-        labelSince = ts;
-      }
-    } else if (candidate === 'neutral') {
-      if (curSup < 0.2 && dwell > 2500) {
-        fused.label = 'neutral';
-        labelSince = ts;
-      }
-    } else if (candidate !== cur) {
-      const margin = _sameFamily(cur, candidate) ? 0.08 : 0.14;
-      if (dwell < 1500) {
-        // 最小驻留时间，避免逐帧抖动
-      } else if (bestSup >= curSup + margin || dwell > 8000) {
-        fused.label = candidate;
-        labelSince = ts;
-      }
-    }
-
-    fused.sources = entries.map(e => e.source);
-    fused.updatedAt = ts;
-    return fused;
-  }
-
-  function snapshot() {
-    return {
-      valence: +fused.valence.toFixed(3),
-      arousal: +fused.arousal.toFixed(3),
-      confidence: +fused.confidence.toFixed(3),
-      label: fused.label,
-      sources: fused.sources.slice(),
-      updatedAt: fused.updatedAt,
-    };
-  }
-
-  /** 各来源明细（含时间衰减后的实时置信度，供上报后端） */
-  function sourcesDetail() {
-    const ts = now();
-    const out = {};
-    for (const s of ['text', 'voice', 'face']) {
-      const st = sources[s];
-      if (!st) { out[s] = null; continue; }
-      const age = ts - st.ts;
-      const conf = st.conf * Math.pow(0.5, Math.max(0, age) / HALF_LIFE[s]);
-      out[s] = { label: st.label, confidence: +conf.toFixed(3), ageMs: age };
-    }
-    return out;
+  function _p() {
+    return global.Perception || null;
   }
 
   function _pushHistory(mood, valence, conf) {
@@ -396,19 +294,56 @@
     if (history.length > HISTORY_MAX) history.shift();
   }
 
+  function snapshot() {
+    const p = _p();
+    if (!p) {
+      return { valence: 0, arousal: 0, confidence: 0, label: 'neutral', sources: [], updatedAt: 0 };
+    }
+    const st = p.snapshot();
+    const list = [];
+    for (const s of ['text', 'voice', 'face']) {
+      if (st.sources[s] && st.sources[s].present) list.push(s);
+    }
+    return {
+      valence: st.valence,
+      arousal: st.arousal,
+      confidence: st.confidence,
+      label: st.dominant || 'neutral',
+      sources: list,
+      updatedAt: st.ts,
+      dominant: st.dominant,
+      uncertainty: st.uncertainty,
+      flags: st.flags,
+    };
+  }
+
+  /** 文本各标签的强度分布，交给 Perception 做加权投票 */
+  function _textScores(res) {
+    const scores = {};
+    for (const h of res.hits) scores[h.label] = (scores[h.label] || 0) + h.confidence;
+    if (!Object.keys(scores).length) scores[res.label] = 1;
+    return scores;
+  }
+
   /** 写入文本源 */
   function ingestText(text, meta) {
     const res = analyzeText(text);
+    const p = _p();
+    if (!p) return Object.assign({}, snapshot(), { text: res, meta: meta || null });
     if (!res.hits.length || res.confidence < 0.18) {
-      sources.text = null; // 本轮没有文本情绪证据，避免上一轮残留
+      p.clear('text'); // 本轮没有文本情绪证据，避免上一轮残留
     } else {
-      sources.text = {
-        label: res.label, v: res.valence, a: res.arousal,
-        conf: res.confidence, ts: now(),
-      };
+      p.ingestText({
+        label: res.label,
+        labelScores: _textScores(res),
+        va: { valence: res.valence, arousal: res.arousal },
+        signalConfidence: res.confidence,
+        quality: 1,
+        support: { samples: Math.max(6, String(text || '').length) },
+        evidence: { hits: res.hits.map(h => h.word) },
+      });
       _pushHistory(res.label, res.valence, res.confidence);
     }
-    recompute();
     return Object.assign({}, snapshot(), { text: res, meta: meta || null });
   }
 
@@ -416,28 +351,35 @@
   function ingestVoice(input) {
     const mood = typeof input === 'string' ? input : (input && input.mood);
     const extraConf = (input && typeof input === 'object' && input.confidence != null) ? input.confidence : 0.5;
+    const p = _p();
+    if (!p) return snapshot();
     if (!mood || mood === 'neutral') {
-      sources.voice = null;
-      recompute();
+      p.clear('voice');
       return snapshot();
     }
     let st;
     if (mood === 'happy') st = { label: 'happy', v: 0.6, a: 0.7 };
     else if (mood === 'sad') st = { label: 'sad', v: -0.6, a: 0.2 };
-    else st = { label: 'neutral', v: 0, a: 0 };
-    sources.voice = {
-      label: st.label, v: st.v, a: st.a,
-      conf: clamp(extraConf, 0.1, 1), ts: now(),
-    };
-    recompute();
+    else return snapshot();
+
+    p.ingestVoice({
+      label: st.label,
+      labelScores: { [st.label]: 1 },
+      va: { valence: st.v, arousal: st.a },
+      signalConfidence: clamp(extraConf, 0.1, 1),
+      quality: 1,
+      support: { norm: 1 },
+      evidence: { mood },
+    });
     return snapshot();
   }
 
   /** 写入人脸源：FaceMeshModule.onEmotionUpdate 的 payload */
   function ingestFace(data) {
+    const p = _p();
+    if (!p) return snapshot();
     if (!data || data.facePresent === false) {
-      sources.face = null;
-      recompute();
+      p.clear('face');
       return snapshot();
     }
     let best = 'neutral', bestVal = 0;
@@ -446,15 +388,46 @@
       const v = data[k] || 0;
       if (v > bestVal) { bestVal = v; best = k; }
     }
-    const conf = clamp(Math.max(1 - (data.neutral || 0), bestVal), 0, 1);
-    if (conf < 0.15) {
-      sources.face = null;
-    } else {
-      const m = FACE_MAP[best];
-      sources.face = { label: m.label, v: m.v, a: m.a, conf, ts: now() };
+    const quality = data.quality != null ? clamp(data.quality, 0, 1) : 1;
+    const signal = clamp(Math.max(1 - (data.neutral || 0), bestVal), 0, 1);
+    if (signal < 0.15 || quality < 0.35) {
+      p.clear('face');
+      return snapshot();
     }
-    recompute();
+
+    const m = FACE_MAP[best];
+    const scores = {};
+    for (const k of Object.keys(FACE_MAP)) {
+      const v = data[k];
+      if (!v || v <= 0) continue;
+      const lab = FACE_MAP[k].label;
+      scores[lab] = (scores[lab] || 0) + v;
+    }
+    p.ingestFace({
+      label: m.label,
+      labelScores: scores,
+      va: { valence: m.v, arousal: m.a },
+      signalConfidence: signal,
+      quality,
+      support: { samples: 8 },
+      evidence: { best },
+    });
     return snapshot();
+  }
+
+  /** 各来源明细（含时间衰减后的实时置信度，供上报后端） */
+  function sourcesDetail() {
+    const p = _p();
+    const out = { text: null, voice: null, face: null };
+    if (!p) return out;
+    const st = p.snapshot();
+    for (const s of ['text', 'voice', 'face']) {
+      const src = st.sources[s];
+      out[s] = (src && src.present)
+        ? { label: src.label || 'neutral', confidence: src.confidence, ageMs: src.ageMs }
+        : null;
+    }
+    return out;
   }
 
   /** 近期用户情绪趋势（兼容 chat.js 旧 getEmotionTrend 结构） */
@@ -484,14 +457,16 @@
   }
 
   function reset() {
-    sources.text = sources.voice = sources.face = null;
-    fused = { valence: 0, arousal: 0, confidence: 0, label: 'neutral', sources: [], updatedAt: 0 };
-    labelSince = 0;
     history.length = 0;
+    const p = _p();
+    if (p && typeof p.clear === 'function') p.clear();
   }
 
   global.EmotionState = {
     analyzeText, ingestText, ingestVoice, ingestFace, snapshot, sourcesDetail, trend, reset,
-    _debug: { sources, get fused() { return fused; }, history },
+    _debug: {
+      get perception() { const p = _p(); return p ? p.snapshot() : null; },
+      history,
+    },
   };
 })('undefined' !== typeof window ? window : globalThis);
